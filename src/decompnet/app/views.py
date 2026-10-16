@@ -302,7 +302,9 @@ class ViewsMixin:
                                "reconstructed": agg["reconstructed"] or 0,
                                "pending": max(0, (agg["total"] or 0) - (agg["matched"] or 0)
                                               - (agg["reconstructed"] or 0))},
-            "exportable": cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", "gb", "gbc", "nes", "sms", "gg", *X86_PLATFORMS),
+            "exportable": not cfg.get("mapping")
+            and cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", "gb", "gbc", "nes", "sms", "gg", *X86_PLATFORMS),
+            "mapping": {"version": 1, "regions": list(cfg["mapping"]["regions"])} if cfg.get("mapping") else None,
             "debug": cfg.get("debug"),
             "binary": cfg.get("rom", {}).get("program") if cfg.get("platform") in X86_PLATFORMS else None,
             # what REA added to this project (an import or Re-check): the memory map, and what it reported
@@ -585,8 +587,8 @@ class ViewsMixin:
                                 "ORDER BY id DESC LIMIT 1", fn["id"])
         notes = self.store.all("SELECT n.text, n.created_at, a.name AS agent FROM notes n LEFT JOIN agents a "
                                "ON a.id=n.agent_id WHERE n.function_id=? ORDER BY n.id DESC LIMIT 10", fn["id"])
-        x = self.xrefs(proj)
-        syms = self.symbols(proj["id"])
+        x = self.xrefs(proj, fn["unit"])
+        syms = self.symbols(proj["id"], fn["unit"])
         track = self._on_track(proj, fn)
         draft = None
         if track and not (fn["matched_source"] or fn["best_source"] or latest):

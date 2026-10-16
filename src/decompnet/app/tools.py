@@ -252,12 +252,17 @@ def _project_info(net: RomNetwork, slug: str) -> str:
                 f"Next: claim_function(). Guides: guide(\"analysis\").")
     pct = 100 * ov["matched_bytes"] / (ov["bytes"] or 1)
     source = (ov.get("source_language") or "C") + (f" ({ov['source_ext']})" if ov.get("source_ext") else "")
-    return (f"{ov['title']} ({ov['rom']['game_code']}, {ov['rom']['region']})\n"
+    text = (f"{ov['title']} ({ov['rom']['game_code']}, {ov['rom']['region']})\n"
             f"compiler: {ov['compiler']['name']} {' '.join(ov['compiler']['flags'])}\n"
             f"source: {source}\n"
             f"progress: {ov['matched']}/{ov['functions']} functions matched ({pct:.1f}% of code), "
             f"{ov['attempts']} compiles so far, context.h v{ov['context_version']}\n"
             f"Next: claim_function(). Guides: guide().")
+    if ov.get("mapping"):
+        text += ("\nMapped banks: use full region__function names, get_context(function=...) and "
+                 "edit_context(function=...) for that function's header, and read_data(unit=...) for its memory view. "
+                 "Symbol names and boundaries belong to the profile; v1 does not support rename_symbol or split_function.")
+    return text
 
 
 # name -> handler(net, agent, slug, **args); every handler returns text for the model
@@ -370,8 +375,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "retire_function": lambda net, agent, slug, function, reason: net.retire_function(agent, slug, function, reason),
     "inspect_binary": lambda net, agent, slug, function, what="": net.inspect_binary(slug, function, what),
     "search_binary": lambda net, agent, slug, query: net.search_binary(slug, query),
-    "read_data": lambda net, agent, slug, what, length=64: (net.forks.read_data(agent, slug, what, length)
-                                                            if net.fork_slug(slug) else net.read_data(slug, what, length)),
+    "read_data": lambda net, agent, slug, what, length=64, unit="": (net.forks.read_data(agent, slug, what, length)
+                                                            if net.fork_slug(slug) else net.read_data(slug, what, length, unit)),
     "list_functions": lambda net, agent, slug, status="open", limit=40: net.list_functions(slug, status, limit),
     "search_facts": lambda net, agent, slug, query, limit=40: net.search_facts(slug, query, limit),
     "type_hint": lambda net, agent, slug, function: _type_hint(net, slug, function),
@@ -730,7 +735,7 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]])
         return await run(ctx, "search_binary", query=query)
 
     @mcp.tool(meta=ALWAYS_LOAD)
-    async def read_data(ctx: Context, what: str, length: int = 64) -> str:
+    async def read_data(ctx: Context, what: str, length: int = 64, unit: str = "") -> str:
         """Hex dump of the original's data: an address or symbol (ROM projects), a data symbol such as
         lbl_1_data_10 (forks); text, pointers and floats decoded."""
         return await run(ctx, "read_data", what=what, length=length)

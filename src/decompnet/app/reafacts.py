@@ -179,8 +179,8 @@ class ReaFactsMixin:
         """The named strings and globals this function's code reaches, from the xrefs the project already has."""
         if not fn["vram"]:
             return []
-        syms = self.symbols(proj["id"])
-        used = sorted((self.xrefs(proj).get("uses") or {}).get(fn["vram"]) or ())
+        syms = self.symbols(proj["id"], fn["unit"])
+        used = sorted((self.xrefs(proj, fn["unit"]).get("uses") or {}).get(fn["vram"]) or ())
         named = {
             r["name"]: r
             for r in self.store.all(
