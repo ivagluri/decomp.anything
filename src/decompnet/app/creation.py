@@ -513,7 +513,9 @@ class CreationMixin:
                                                   None, "basic types", now, ""))
             self._event(db, pid, None, "import", f"{len(res.functions)} functions from {info['title']}")
         log(f"ready: {len(res.functions)} functions to decompile")
-        if picked.platform == "psx" and self.auto_probe_compilers and seeds.available() and toolchains.installed(toolchain):
+        if picked.platform == "psx" and self.auto_probe_compilers and (
+                (seeds.available() and toolchains.installed(toolchain)) or
+                any((self.workspace / ".decomp" / "psyq-signatures").glob("*.json"))):
             threading.Thread(target=self._automatic_compiler_probe, args=(slug,), daemon=True).start()
         if self.cfg(self._project(slug)).get("platform") in X86_PLATFORMS:
             try:

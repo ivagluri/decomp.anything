@@ -73,6 +73,10 @@ def register(ctx: ServerContext) -> None:
         return {"job": jobs.start("compiler probe", lambda log: net.probe_compiler(
             slug, str(data["unit"]) if data.get("unit") else None, bool(data.get("expanded")), log))}
 
+    def p_psyq(slug, request, data):
+        return {"job": jobs.start("PSY-Q libraries", lambda log: net.identify_psyq_libraries(
+            slug, data.get("files"), bool(data.get("apply")), log, str(data["unit"]) if data.get("unit") else None))}
+
     def p_analyze_entry(slug, request, data):
         entry = str(data.get("entry") or "")
         if not entry:
@@ -288,6 +292,7 @@ def register(ctx: ServerContext) -> None:
         "/api/diff": (lambda s, r, d: net.function_diff(s, r.query_params.get("name", ""),
                                                         r.query_params.get("which", "latest")), ["GET"]),
         "/api/compiler": (p_compiler, ["POST"]), "/api/compiler/probe": (p_compiler_probe, ["POST"]),
+        "/api/libraries/psyq": (p_psyq, ["POST"]),
         "/api/compiler/preview":
             (lambda s, r, d: net.preview_compiler(s, str(d.get("toolchain", "")), d.get("flags") or None), ["POST"]),
         "/api/project/recheck": (lambda s, r, d: net.recheck_project(s), ["POST"]),

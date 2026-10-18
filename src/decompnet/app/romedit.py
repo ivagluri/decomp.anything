@@ -481,8 +481,14 @@ class RomEditMixin:
                 s = trial.by_name[new]
                 db.execute("INSERT OR REPLACE INTO symbols(project_id,name,address,size,kind,changed_at) "
                            "VALUES(?,?,?,?,?,?)", (proj["id"], new, s.address, s.size, s.kind, now))
-            db.execute("UPDATE functions SET name=?, changed_at=? WHERE project_id=? AND (name=? OR vram=?)",
-                       (new, now, proj["id"], old, addr))
+            # The function `old` names; by address only when that is unambiguous (banks and overlays share
+            # addresses: another unit's function at the same address must keep its name)
+            row = db.execute("SELECT id FROM functions WHERE project_id=? AND name=?", (proj["id"], old)).fetchone()
+            if row is None:
+                at = db.execute("SELECT id FROM functions WHERE project_id=? AND vram=?", (proj["id"], addr)).fetchall()
+                row = at[0] if len(at) == 1 else None
+            if row is not None:
+                db.execute("UPDATE functions SET name=?, changed_at=? WHERE id=?", (new, now, row["id"]))
             if self.cfg(proj).get("platform") in X86_PLATFORMS:  # its listing was generated once, with the old label
                 db.execute("UPDATE functions SET asm=replace(replace(asm, ?, ?), ?, ?) WHERE project_id=? AND vram=?",
                            (f"glabel {old}", f"glabel {new}", f"endlabel {old}", f"endlabel {new}", proj["id"], addr))
