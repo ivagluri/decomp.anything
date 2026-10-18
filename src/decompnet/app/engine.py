@@ -627,8 +627,16 @@ class RomNetwork(
         lines += ["### Where it lives", f"address 0x{fn['vram']:08X}, ROM offset 0x{fn['rom_offset']:X}, segment {fn['unit']}"]
         if self.cfg(proj).get("platform") == "psx":
             from ..psx_gte import count, enabled
+            from ..rom import psx_traits
 
             n = count(fn["target"] or b"")
+            tables = []
+            for _, _, address in json.loads(fn["relocs"] or "[]"):
+                name, _ = syms.name_at(address)
+                symbol = syms.by_name.get(name)
+                if symbol and (symbol.kind == "jtbl" or name.startswith("jtbl_")):
+                    tables.append(name)
+            lines += psx_traits.brief(psx_traits.analyze(fn["target"] or b"", tables))
             debug = json.loads(fn["meta"] or "{}").get("debug")
             bios = json.loads(fn["meta"] or "{}").get("bios")
             if bios:
@@ -658,7 +666,7 @@ class RomNetwork(
             lines.append("called by: " + ", ".join(syms.label(a) for a in callers[:30]))
         used = sorted(x["uses"].get(fn["vram"], ()))
         if used:
-            lines += ["", "### Data it uses (declare what you need as extern in your source, or in context.h)"]
+            lines += ["", "### Data it uses (check the access mode before choosing declarations in source or context.h)"]
             for a in used[:40]:
                 name, _off = syms.name_at(a)
                 r = prev.get(name)
