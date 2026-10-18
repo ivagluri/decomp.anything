@@ -779,7 +779,7 @@ class RomNetwork(
                 ]
         return "\n".join(lines)
 
-    def export_rom(self, slug: str, log=print) -> dict:
+    def export_rom(self, slug: str, log=print, translation_units: list[dict] | None = None) -> dict:
         """Write a rebuildable source tree (the base for ports and mods) and prove it rebuilds the game."""
         if self.is_analysis(self._project(slug)):
             raise NetworkError("an analysis project has no source tree to export: its findings are notes on its work items")
@@ -791,6 +791,8 @@ class RomNetwork(
         proj = self._project(slug)
         if self.cfg(proj).get("mapping"):
             raise NetworkError("mapping v1 verifies individual functions; complete-disc export is not supported yet")
+        if translation_units is not None and self.cfg(proj).get("platform") != "psx":
+            raise NetworkError("translation-unit export groups currently support PS1 projects")
         if self.cfg(proj).get("platform") in X86_PLATFORMS:
             from ..rom.export_pc import export_pc
 
@@ -825,7 +827,8 @@ class RomNetwork(
             export = export_gb
         else:
             export = export_gba if platform == "gba" else export_rom
-        res = export(self, slug, Path(proj["root"]) / "source", log=log)
+        kwargs: dict = {"translation_units": translation_units} if translation_units is not None else {}
+        res = export(self, slug, Path(proj["root"]) / "source", log=log, **kwargs)
         with self.store.tx() as db:  # shown on the project page: what's in the tree and whether it rebuilds
             cfg = _stored(
                 db.execute("SELECT config FROM projects WHERE id=?", (proj["id"],)).fetchone()["config"], f"the config of {proj['slug']}"
