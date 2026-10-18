@@ -100,6 +100,10 @@ SHORT_NAMES = {"gcc-2.7.2-kmc": "KMC GCC 2.7.2", "ido-7.1": "IDO 7.1", "ido-5.3"
                "msvcxx-x86_64": "MSVC cl (x86-64, C++)", "msvcxx-x86": "MSVC cl (x86, C++)",
                "llvm-tools": "LLVM tools", "upx": "UPX", "rizin": "Rizin", "detect-it-easy": "Detect It Easy",
                **{k: short for k, (short, _use) in LINUX_COMPILERS.items()}}
+for _tc in toolchains.registry().values():
+    if _tc.platform == "PS1":
+        COMPILERS.setdefault(_tc.id, "PlayStation games (PSY-Q era GCC)")
+        SHORT_NAMES.setdefault(_tc.id, "GCC " + _tc.id.removeprefix("gcc-").removesuffix("-psx").replace("-cdk", " CDK") + " (PS1)")
 
 # CodeWarrior versions in the `mwcc` pack (GameCube, Wii) and the `mwccarm` pack (DS), for games started from scratch.
 MW_VERSIONS = {
@@ -145,7 +149,8 @@ LINUX_NOTE = """
 # Functions this small are handed out in batches (claim_function count): agents match most on the first try.
 BATCH_INSNS = 64
 
-PLATFORM_COMPILERS = {"n64": ["gcc-2.7.2-kmc", "ido-7.1", "ido-5.3"], "psx": ["gcc-2.7.2-psx", "gcc-2.8.1-psx"],
+PS1_COMPILERS = [tc.id for tc in toolchains.registry().values() if tc.platform == "PS1"]
+PLATFORM_COMPILERS = {"n64": ["gcc-2.7.2-kmc", "ido-7.1", "ido-5.3"], "psx": PS1_COMPILERS,
                       "ps2": ["ee-gcc-2.96"], "gba": ["agbcc"], "gb": ["gbdk-2020"], "gbc": ["gbdk-2020"],
                       "nes": ["gbdk-2020"], "sms": ["gbdk-2020"], "gg": ["gbdk-2020"],
                       "windows": ["mingw-x86_64", "mingw-x86", "mingwxx-x86_64", "mingwxx-x86",
