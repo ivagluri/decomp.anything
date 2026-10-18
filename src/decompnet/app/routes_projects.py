@@ -106,6 +106,14 @@ def register(ctx: ServerContext) -> None:
         return net.analysis_read_entry(slug, entry, int(request.query_params.get("offset") or 0),
                                        int(request.query_params.get("length") or 4096))
 
+    def p_disc_export(slug, request, data):
+        if not isinstance(data.get("original"), str) or not data["original"].strip():
+            raise NetworkError("provide the original local BIN, IMG, ISO or CUE path")
+        if data.get("image") is not None and not isinstance(data["image"], str):
+            raise NetworkError("image must be a local flat-build path")
+        return {"job": jobs.start("disc export", lambda log: net.export_disc(
+            slug, Path(data["original"]).expanduser(), Path(data["image"]).expanduser() if data.get("image") else None, log))}
+
     def p_export(slug, request, data):
         def work(log):
             res = net.export_rom(slug, log=log, translation_units=data.get("translation_units"))
@@ -329,7 +337,8 @@ def register(ctx: ServerContext) -> None:
         # the assembly track: a person's look at a documented routine picked for review (right, or sent back with why)
         "/api/documented/review": (lambda s, r, d: net.review_documented(s, str(d.get("function", "")), d.get("ok") is True,
                                                                           str(d.get("note", ""))), ["POST"]),
-        "/api/export": (p_export, ["POST"]), "/api/open": (p_open, ["POST"]),
+        "/api/export": (p_export, ["POST"]),
+        "/api/disc/export": (p_disc_export, ["POST"]), "/api/open": (p_open, ["POST"]),
         "/api/ide": (p_ide, ["POST"]),
         "/api/delete": (p_delete, ["POST"]), "/api/agents/manual": (p_manual, ["POST"]),
         "/api/try": (p_try, ["POST"]), "/api/release": (p_release, ["POST"]),

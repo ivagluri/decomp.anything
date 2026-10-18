@@ -420,8 +420,13 @@ class CreationMixin:
         log(f"finding functions in {source.name if source is not None else (name or 'the file')}…")
         picked = detect.identify(data, name, cue_track=cue_track)
         rom, info = picked.data, picked.info
+        if picked.platform == "psx" and info.get("disc"):
+            from ..rom.mapping import file_digest
+
+            info["disc"]["sha256"] = file_digest(data) if isinstance(data, Path) else hashlib.sha256(data).hexdigest()
         for p in self.store.all("SELECT slug, config FROM projects"):
-            if json.loads(p["config"]).get("rom", {}).get("sha1") == info["sha1"]:
+            previous = json.loads(p["config"]).get("rom", {})
+            if previous.get("sha1") == info["sha1"] and previous.get("disc", {}).get("sha256") == info.get("disc", {}).get("sha256"):
                 if picked.platform in ("sms", "gg"):
                     self._remember_input(p["slug"], info)
                 return self._imported_already(p["slug"], log)

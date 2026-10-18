@@ -779,6 +779,18 @@ class RomNetwork(
                 ]
         return "\n".join(lines)
 
+    def export_disc(self, slug: str, original: Path, edited: Path | None = None, log=print) -> dict:
+        from ..rom.disc_export import export_disc
+
+        result = export_disc(self, slug, original, edited, log)
+        proj = self._project(slug)
+        with self.store.tx() as db:
+            cfg = json.loads(db.execute("SELECT config FROM projects WHERE id=?", (proj["id"],)).fetchone()["config"])
+            cfg.setdefault("rom", {}).setdefault("disc", {}).setdefault("sha256", result["base_sha256"])
+            cfg["disc_export"] = {"t": time.time(), **result}
+            db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
+        return result
+
     def export_rom(self, slug: str, log=print, translation_units: list[dict] | None = None) -> dict:
         """Write a rebuildable source tree (the base for ports and mods) and prove it rebuilds the game."""
         if self.is_analysis(self._project(slug)):
@@ -790,7 +802,7 @@ class RomNetwork(
 
         proj = self._project(slug)
         if self.cfg(proj).get("mapping"):
-            raise NetworkError("mapping v1 verifies individual functions; complete-disc export is not supported yet")
+            raise NetworkError("mapping v1 supports fixed-extent disc export; a complete source-tree export is not supported yet")
         if translation_units is not None and self.cfg(proj).get("platform") != "psx":
             raise NetworkError("translation-unit export groups currently support PS1 projects")
         if self.cfg(proj).get("platform") in X86_PLATFORMS:
