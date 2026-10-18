@@ -76,8 +76,10 @@ def compiler_config(root: Path, cfg: dict, unit: str | None = None) -> CompilerC
     runtime32 = None
     dirs: tuple[Path, ...] = ()
     linux = False
+    gte = False
     if "toolchain" in c:
         tc = toolchains.get(c["toolchain"])
+        gte = tc.platform == "PS1" and bool(c.get("gte", True))
         linux = tc.via_wsl or tc.via_container
         tc_dir = ""
         if tc.system:  # already on the host (MinGW, cl under wine): nothing to download or mount
@@ -139,6 +141,7 @@ def compiler_config(root: Path, cfg: dict, unit: str | None = None) -> CompilerC
         runtime32=runtime32,
         wsl=bool(tc and tc.via_wsl),
         container_dirs=tuple(str(d) for d in dirs) if tc and tc.via_container else (),
+        psx_gte=gte,
     )
 
 

@@ -493,6 +493,11 @@ class CreationMixin:
         symbols._reindex()
 
         now = time.time()
+        context_header = BASE_HEADER.format(title=info["title"]) + (GP_NOTE if res.gp else "")
+        if picked.platform == "psx":
+            from ..psx_gte import TYPES
+
+            context_header += TYPES
         with self.store.tx() as db:
             pid = db.execute("INSERT INTO projects(slug,name,description,arch,big_endian,root,config) VALUES(?,?,?,?,?,?,?)",
                              (slug, info["title"], f"{info['game_code']} · {info['region']} · {len(res.functions)} functions",
@@ -509,7 +514,7 @@ class CreationMixin:
                 db.execute("INSERT INTO symbols(project_id,name,address,size,kind,preview) VALUES(?,?,?,?,?,?)",
                            (pid, s.name, s.address, s.size, s.kind, preview))
             db.execute("INSERT INTO context_versions(project_id,version,header,agent_id,message,created_at,unit) "
-                       "VALUES(?,?,?,?,?,?,?)", (pid, 1, BASE_HEADER.format(title=info["title"]) + (GP_NOTE if res.gp else ""),
+                       "VALUES(?,?,?,?,?,?,?)", (pid, 1, context_header,
                                                   None, "basic types", now, ""))
             self._event(db, pid, None, "import", f"{len(res.functions)} functions from {info['title']}")
         log(f"ready: {len(res.functions)} functions to decompile")

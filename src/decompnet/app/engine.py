@@ -592,6 +592,13 @@ class RomNetwork(
         if facts := self.intake_line(proj["slug"]):
             lines += [facts, ""]
         lines += ["### Where it lives", f"address 0x{fn['vram']:08X}, ROM offset 0x{fn['rom_offset']:X}, segment {fn['unit']}"]
+        if self.cfg(proj).get("platform") == "psx":
+            from ..psx_gte import count, enabled
+
+            n = count(fn["target"] or b"")
+            if n and enabled(self.cfg(proj), fn["unit"]):
+                lines += ["", f"GTE: {n} coprocessor instructions. Trusted gte_* macros are supplied by the compiler; "
+                          "read guide('psx') for the helpers. Raw assembly submissions are rejected."]
         prev = {r["name"]: r for r in self.store.all("SELECT name, kind, size, preview FROM symbols WHERE project_id=?", proj["id"])}
         calls = sorted(x["calls"].get(fn["vram"], ()))
         callers = sorted(x["called_by"].get(fn["vram"], ()))
