@@ -461,6 +461,12 @@ class CreationMixin:
                       "confirmed_at": time.time()},
             "context": {"file": None},
         }
+        if picked.platform == "psx" and flags is None and picked.overlays:
+            # overlays default to -G0 (no gp-relative small data); resident code and each overlay can be tuned in Settings
+            cfg["compiler"]["units"] = {
+                f"ovl_{name}": {"flags": [f for f in default_flags if not f.startswith("-G")] + ["-G0"]}
+                for name, *_ in picked.overlays
+            }
         symbols = SymbolTable()
         for name, addr in res.named.items():
             symbols.add(Symbol(name, addr, 0, "func"), reindex=False)

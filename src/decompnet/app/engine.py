@@ -36,6 +36,7 @@ from pathlib import Path
 from .. import rea, seeds, similarity
 from ..elfobj import FunctionObj
 from ..network import Agent, Network, NetworkError, _hash_token
+from ..project import compiler_settings
 from ..rom import match, split
 from ..rom.symbols import ADDRESS, AUTO_TOKEN, Symbol, SymbolTable
 from .asmtrack import AsmTrackMixin
@@ -476,7 +477,7 @@ class RomNetwork(
             return self._rea_seed(fn, proj)
         if fn["seed"] is not None or not seeds.available():
             return fn["seed"]
-        tc = self.cfg(proj)["compiler"]["toolchain"]
+        tc = compiler_settings(self.cfg(proj), fn["unit"])["toolchain"]
         asm = self._asm_text(fn, proj)
         data_asm = None
         if "jtbl_" in fn["asm"]:

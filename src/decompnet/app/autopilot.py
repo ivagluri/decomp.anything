@@ -20,6 +20,7 @@ import time
 
 from .. import rea, scoring, seeds
 from ..network import Agent, NetworkError
+from ..project import compiler_settings
 from .platform import (
     X86_PLATFORMS,
 )
@@ -159,7 +160,7 @@ class AutopilotMixin:
             db.execute("INSERT INTO claims VALUES(?,?,?,?)", (fn["id"], agent.id, now, now + 300))
         try:
             ctx = self._must_context(proj["id"], fn["unit"])
-            result = self._compile(proj, ctx["header"], source)
+            result = self._compile_function(proj, fn, ctx["header"], source)
             if not result.ok:
                 return {"matched": False, "score": None}
             cand, verdict, _ = self._evaluate(fn, proj, result.obj)
@@ -220,8 +221,8 @@ class AutopilotMixin:
             else:  # m2c, from the assembly
                 data_asm = "\n".join(self._jtbl_asm(proj, fn)) if "jtbl_" in (fn["asm"] or "") else None
                 draft = seeds.generate_from_asm(self._asm_text(fn, proj), fn["name"],
-                                                self.cfg(proj)["compiler"]["toolchain"], ctx["header"], data_asm,
-                                                valid=True)
+                                                compiler_settings(self.cfg(proj), fn["unit"])["toolchain"],
+                                                ctx["header"], data_asm, valid=True)
                 if not draft:
                     why = f"{fn['name']}: m2c made no draft"
                 elif "M2C_ERROR" in draft or draft.count("goto ") > 10:
@@ -230,7 +231,7 @@ class AutopilotMixin:
                 else:
                     source = f"/* machine draft (m2c), tried by autopilot */\n{seeds.M2C_MACROS}\n{draft}\n"
             if source:
-                result = self._compile(proj, ctx["header"], source)
+                result = self._compile_function(proj, fn, ctx["header"], source)
                 if not result.ok:
                     why = f"{fn['name']}: the draft didn't compile"
                 else:

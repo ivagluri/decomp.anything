@@ -280,6 +280,9 @@ class ViewsMixin:
             "detected": (detected or {}) | ({"suggested_flags": rom.get("suggested_flags") or [],
                                             "flag_evidence": rom.get("flag_evidence") or []} if detected else {}),
             "compiler": {"toolchain": tc.id, "name": SHORT_NAMES.get(tc.id, tc.name), "flags": cfg["compiler"]["flags"],
+                         "units": cfg["compiler"].get("units", {}),
+                         "unit_names": [r["unit"] for r in self.store.all(
+                             "SELECT DISTINCT unit FROM functions WHERE project_id=? ORDER BY unit", proj["id"])],
                          "installed": toolchains.installed(tc.id) is not None, "proprietary": tc.proprietary,
                          "supported": tc.supported, "system": tc.system, "wsl": tc.via_wsl, "container": tc.via_container,
                          "command": tc.cmd[0] if tc.cmd else "",
@@ -536,7 +539,7 @@ class ViewsMixin:
             with self._diffs_lock:
                 self._diffs[key] = out
             return out | {"kind": "documented" if fn["status"] == "documented" else kind}
-        result = self._compile(proj, ctx["header"], source)
+        result = self._compile_function(proj, fn, ctx["header"], source)
         if not result.ok:
             out = {"rows": None, "error": result.log.strip()[-3000:] or "it didn't compile", "source": source}
         else:
@@ -746,10 +749,53 @@ class ViewsMixin:
         cfg = self.cfg(proj)
         toolchain = arch_toolchain(toolchain, cfg.get("arch") or "")
         tc = toolchains.get(toolchain)
-        if not flags and cfg.get("platform") == "linux":
+        if flags is None and cfg.get("platform") == "linux":
             flags = _linux_flags(tc.flags, cfg.get("rom", {}).get("pie", False))
-        cfg["compiler"] = {"toolchain": tc.id, "flags": flags or tc.flags, "timeout": 20}
+        if tc.id != cfg["compiler"].get("toolchain"):
+            cfg["compiler"].pop("cmd", None)
+        cfg["compiler"] = {"timeout": 20} | cfg["compiler"] | {"toolchain": tc.id, "flags": tc.flags if flags is None else flags}
+        self._save_compiler(proj, cfg)
+
+    def set_unit_compiler(self, slug: str, unit: str, toolchain: str | None = None,
+                          flags: list[str] | None = None) -> None:
+        """Set a source unit's compiler, or remove its override when no settings are supplied."""
+        if self.fork_slug(slug):
+            raise NetworkError("a fork builds with the project's own compilers and flags")
+        proj = self._project(slug)
+        if self.is_analysis(proj):
+            raise NetworkError("an analysis project doesn't compile: its agents read the target with REA")
+        if not self.store.one("SELECT 1 FROM functions WHERE project_id=? AND unit=?", proj["id"], unit):
+            raise NetworkError(f"unknown source unit {unit!r}")
+        if flags is not None and (not isinstance(flags, list) or any(not isinstance(f, str) for f in flags)):
+            raise NetworkError("flags must be a list of strings")
+        cfg = self.cfg(proj)
+        units = cfg["compiler"].setdefault("units", {})
+        profile: dict = {}
+        if toolchain is not None:
+            profile["toolchain"] = toolchains.get(arch_toolchain(toolchain, cfg.get("arch") or "")).id
+        if flags is not None:
+            profile["flags"] = flags
+        if profile:
+            units[unit] = profile
+        else:
+            units.pop(unit, None)
+        self._save_compiler(proj, cfg, unit)
+
+    def _save_compiler(self, proj, cfg: dict, unit: str | None = None) -> None:
+        """Store new compiler settings once the functions they apply to still match under them."""
+        proposed = dict(proj) | {"config": json.dumps(cfg)}
+        affected = self.store.all("SELECT * FROM functions WHERE project_id=? AND status='matched'", proj["id"])
+        if unit is not None:
+            affected = [fn for fn in affected if fn["unit"] == unit]
+        broken = self.regression_test(proposed, None, only=affected,
+                                      header_for=lambda fn: self._must_context(proj["id"], fn["unit"])["header"])
+        if broken:
+            raise NetworkError("compiler settings would break existing matches: "
+                               + "; ".join(f"{n}: {why}" for n, why in broken[:5]))
         with self.store.tx() as db:
+            if db.execute("SELECT config FROM projects WHERE id=?", (proj["id"],)).fetchone()["config"] != proj["config"]:
+                raise NetworkError("compiler settings changed while checking matches; retry")
             db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
-            db.execute("UPDATE functions SET seed=NULL WHERE project_id=? AND status='open'", (proj["id"],))
-            self._event(db, proj["id"], None, "compiler", f"{tc.name} {' '.join(cfg['compiler']['flags'])}")
+            db.execute("UPDATE functions SET seed=NULL, best_score=NULL WHERE project_id=? AND status='open' "
+                       "AND (? IS NULL OR unit=?)", (proj["id"], unit, unit))
+            self._event(db, proj["id"], None, "compiler", f"updated compiler settings for {unit or 'project default'}")
