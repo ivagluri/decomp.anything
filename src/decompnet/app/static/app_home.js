@@ -189,7 +189,7 @@ function identifyHead(head, file) {
     const ram = dv.getUint32(0x28, true), entry = dv.getUint32(0x24, true);
     if (ram >= 0x02000000 && ram < 0x02400000 && entry >= ram) return { ...base, platform: "nds", order: "ROM", code: ascii(12, 16), title: ascii(0, 12) || stem, entry };
   }
-  if (text(0x8001, 0x8006) === "CD001" || text(0x9319, 0x931e) === "CD001" || text(0x9311, 0x9316) === "CD001") return { ...base, platform: "playstation", order: "disc image" };
+  if (text(0x8001, 0x8006) === "CD001" || text(0x9319, 0x931e) === "CD001" || text(0x9311, 0x9316) === "CD001" || text(0x9209, 0x920e) === "CD001") return { ...base, platform: "playstation", order: "disc image" };
   if (text(0, 8) === "MComprHD") return { ...base, platform: "playstation", order: "CHD disc image" };
   if (text(0, 4) === "\x7fELF" && head[5] === 1 && dv.getUint16(18, true) === 8) return { ...base, platform: "ps2", order: "ELF program", entry: dv.getUint32(24, true) };
   if (text(0, 4) === "\x7fELF" && head[5] === 1 && [3, 62].includes(dv.getUint16(18, true)) && [2, 3].includes(dv.getUint16(16, true))) {
@@ -241,7 +241,7 @@ function notSupported(head, file) {
   if (ext === "nes") return "That NES file has no iNES header (it should start with \"NES\" and a 0x1A byte), so decomp.anything can't tell how its banks are laid out. Dumps in the UNIF or FDS formats aren't supported yet.";
   if (["gb", "gbc"].includes(ext)) return "That Game Boy file's header doesn't check out (the Nintendo logo, the header checksum or the size), so it isn't a cartridge dump decomp.anything can read.";
   if (["md", "gen", "pce"].includes(ext)) return "Games for that console were written in assembly, not compiled from C, so there's no C source to match.";
-  if (ext === "cue") return "That's the .cue sheet: pick the .bin file next to it (the track with the game's data, usually Track 1).";
+  if (ext === "cue") return "Use the local-path option for a CUE sheet so the app can read every referenced track.";
   if (["7z", "rar"].includes(ext)) return "That's an archive format this app can't inventory yet: use a ZIP, or unpack it and drop the file inside.";
   if (ext === "apk") return "Android apps aren't supported yet.";
   if (ext === "pbp" || ext === "cso") return "That's a PSP file. PSP games aren't supported yet.";
@@ -475,8 +475,9 @@ $("analyse").onclick = async () => {
 };
 $("pathPick").onclick = (e) => {
   e.stopPropagation();
-  const body = dialog("Use a file on this computer", `<p class="muted">decomp.anything reads the file where it is: a disc image is never copied through the browser, and REA can open a binary of any size.</p>
-    <label class="field"><span>Path to the file</span><input id="ppPath" class="mono" placeholder="/home/me/games/my-game.iso"></label>
+  const body = dialog("Use a file on this computer", `<p class="muted">decomp.anything reads the file where it is: a disc image is never copied through the browser, and REA can open a binary of any size. For a CUE sheet, keep its referenced tracks beside it.</p>
+    <label class="field"><span>Path to the file</span><input id="ppPath" class="mono" placeholder="/path/to/disc.cue"></label>
+    <details><summary>CUE track options</summary><label class="field"><span>Track number (leave empty to detect)</span><input id="ppCueTrack" type="number" min="1" max="99"></label></details>
     <details class="intake"><summary><b>Starting context</b> <span class="muted">optional: companions beside the file are added automatically</span></summary>
       <div class="intake-grid">
         <label class="field wide"><span>What is this? Focus, version, engine, known behavior</span><textarea id="ppNotes" rows="2"></textarea></label>
@@ -496,8 +497,9 @@ $("pathPick").onclick = (e) => {
     const intake = { notes: $("ppNotes").value.trim(), symbols: $("ppSymbols").value.trim(),
       types: $("ppTypes").value.trim(), refs: $("ppRefs").value.trim(),
       trace: $("ppTrace").value.trim(), libs: $("ppLibs").value.trim() };
+    const track = $("ppCueTrack").value;
     closeDialog();
-    runImport(`confirmed=1&path=${encodeURIComponent(path)}${intakeQuery(intake)}`, undefined, "Opening your binary…");
+    runImport(`confirmed=1&path=${encodeURIComponent(path)}${track ? `&cue_track=${encodeURIComponent(track)}` : ""}${intakeQuery(intake)}`, undefined, "Opening your binary…");
   };
 };
 $("demoBtn").onclick = () => runImport("demo=1", undefined, "Opening Demo Quest 64…");
