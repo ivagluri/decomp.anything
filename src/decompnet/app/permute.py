@@ -20,9 +20,11 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from .. import scoring
+from .. import narrow_params, scoring
+from ..elfobj import extract_function
 from ..network import NetworkError
 from ..permuter import mutate
+from ..project import compiler_settings
 
 log = logging.getLogger("decomp.wtf")
 NEAR = 0.06  # a near miss: at most this much of the function differs (best_score <= 6% of n_insns * 100)
@@ -139,11 +141,12 @@ class Permuter:
             best = cur = fn["best_score"]
             deadline = time.monotonic() + SECONDS
             batch_size = min(8, max(2, (os.cpu_count() or 4) - 2))
+            pending = self._narrow_variants(proj, fn, best_src, fork, st)
             with concurrent.futures.ThreadPoolExecutor(max_workers=batch_size) as pool:
                 while time.monotonic() < deadline and best > 0 and not st.stop.is_set():
                     cands = []
                     for _ in range(batch_size):
-                        cand = mutate(cur_src if rng.random() < 0.85 else best_src, rng)
+                        cand = pending.pop(0) if pending else mutate(cur_src if rng.random() < 0.85 else best_src, rng)
                         if cand is not None and cand != cur_src:
                             cands.append(cand)
                     if not cands:
@@ -166,6 +169,24 @@ class Permuter:
                             cur, cur_src = score, cand_src
         finally:
             self._let_go(agent, fn)
+
+    def _narrow_variants(self, proj, fn, best_src: str, fork: str | None, st: State) -> list[str]:
+        """PS1 only: one type-preserving K&R spelling when a fresh compile of the best source shows extra
+        entry-argument narrowing. Ordinary compilation and linked verification still decide."""
+        if fork or st.stop.is_set():
+            return []
+        cfg = self.net.cfg(proj)
+        if cfg.get("platform") != "psx" or not narrow_params.knr_variant(best_src, fn["name"]):
+            return []
+        profile = compiler_settings(cfg, fn["unit"])
+        if not profile.get("toolchain", "").endswith(("-psx", "-cdk")):
+            return []
+        ctx = self.net._must_context(proj["id"], fn["unit"])
+        baseline = self.net._compile_function(proj, fn, ctx["header"], best_src)
+        obj = extract_function(baseline.obj, fn["name"]) if baseline.ok and baseline.obj else None
+        if not obj:
+            return []
+        return narrow_params.targeted(best_src, fn["name"], profile["toolchain"], fn["target"] or b"", obj.code)
 
     def _score(self, agent, proj, fn, source: str, best: int, fork: str | None) -> int | None:
         """A variant's score; recorded (as the function's best attempt, or its match) only when it beats `best`."""

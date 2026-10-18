@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import coffobj, elfobj, scoring, toolchains
+from . import coffobj, elfobj, narrow_params, scoring, toolchains
 from .compiler import compile_source
 from .elfobj import FunctionObj, Reloc
 from .project import compiler_config
@@ -295,6 +295,7 @@ class LocalScorer:
             job["function"], t["arch"], t["big_endian"], base64.b64decode(t["code"]), [Reloc.from_json(r) for r in t["relocs"]]
         )
         self.context, self.name = job["context"], job["function"]
+        self.last_candidate = None
 
     def score(self, source: str) -> int | None:
         res = compile_source(self.cc, self.context, source)
@@ -304,6 +305,7 @@ class LocalScorer:
             cand = coffobj.extract_function(res.obj, self.name) if coffobj.is_coff(res.obj) else elfobj.extract_function(res.obj, self.name)
         except Exception:  # noqa: BLE001
             return None
+        self.last_candidate = cand
         return scoring.diff(self.target, cand).score if cand else None
 
 
@@ -317,8 +319,10 @@ def search(job: dict, seconds: float, on_improvement, log=print, seed: int | Non
         return job["best_score"], best_src
     best = cur = start
     deadline, tries = time.monotonic() + seconds, 0
+    pending = narrow_params.targeted(best_src, job["function"], job["toolchain"], scorer.target.code,
+                                     scorer.last_candidate.code) if scorer.last_candidate else []
     while time.monotonic() < deadline and best > 0:
-        cand = mutate(cur_src if rng.random() < 0.85 else best_src, rng)
+        cand = pending.pop(0) if pending else mutate(cur_src if rng.random() < 0.85 else best_src, rng)
         if cand is None:
             continue
         tries += 1
