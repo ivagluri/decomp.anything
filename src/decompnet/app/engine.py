@@ -212,12 +212,13 @@ class RomNetwork(
             key = (project_id, tuple(sorted(units)))
             if key not in self._syms:
                 owners = cfg["mapping"]["symbol_units"]
-                rows = self.store.all("SELECT name,address,size,kind FROM symbols WHERE project_id=?", project_id)
+                rows = self.store.all("SELECT name,address,size,kind FROM symbols WHERE project_id=? ORDER BY kind='alias' DESC",
+                                      project_id)
                 self._syms[key] = SymbolTable([Symbol(r["name"], r["address"], r["size"], r["kind"])
                                                for r in rows if owners.get(r["name"]) in units])
             return self._syms[key]
         if project_id not in self._syms:
-            rows = self.store.all("SELECT name, address, size, kind FROM symbols WHERE project_id=?", project_id)
+            rows = self.store.all("SELECT name, address, size, kind FROM symbols WHERE project_id=? ORDER BY kind='alias' DESC", project_id)
             self._syms[project_id] = SymbolTable([Symbol(r["name"], r["address"], r["size"], r["kind"]) for r in rows])
         return self._syms[project_id]
 
@@ -263,6 +264,14 @@ class RomNetwork(
         try:
             return super()._function(name, project)
         except NetworkError as e:
+            if name and project:
+                aliases = self.store.all(
+                    "SELECT f.* FROM functions f JOIN projects p ON p.id=f.project_id "
+                    "JOIN symbols s ON s.project_id=f.project_id AND s.address=f.vram "
+                    "WHERE p.slug=? AND s.name=? AND s.kind='alias' AND json_extract(f.meta,'$.debug.unit')=f.unit",
+                    project, name)
+                if len(aliases) == 1:
+                    return aliases[0]
             rows = self._loose_functions(name, project) if name else []
             if len(rows) == 1:
                 return rows[0]
@@ -617,6 +626,12 @@ class RomNetwork(
             from ..psx_gte import count, enabled
 
             n = count(fn["target"] or b"")
+            debug = json.loads(fn["meta"] or "{}").get("debug")
+            if debug:
+                details = debug.get("details", {})
+                lines += ["", "Debug evidence (verify types before editing context): " + json.dumps(
+                    {k: v for k, v in debug.items() if k != "details"}, ensure_ascii=True),
+                          json.dumps(details, ensure_ascii=True)[:12000]]
             if n and enabled(self.cfg(proj), fn["unit"]):
                 lines += ["", f"GTE: {n} coprocessor instructions. Trusted gte_* macros are supplied by the compiler; "
                           "read guide('psx') for the helpers. Raw assembly submissions are rejected."]

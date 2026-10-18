@@ -3,6 +3,7 @@ disc image."""
 
 from __future__ import annotations
 
+import contextlib
 import re
 import struct
 from dataclasses import dataclass, field
@@ -46,6 +47,7 @@ class Picked:
     big_endian: bool
     overlays: list = field(default_factory=list)  # (name, bytes, load address): code in other files on the disc
     image: object | None = None  # PE/ELF already read by identify(): importing doesn't parse it twice
+    debug_files: list = field(default_factory=list)  # sanitized basename and local debug bytes
 
 
 def _program(data: bytes, name: str = "") -> Picked | None:
@@ -133,6 +135,10 @@ def _from_disc(src, name: str = "") -> Picked:
         # The stored file is the disc's program, not the disc image: keep the disc's name, use its program extension.
         picked.filename = _filename(name, picked.filename, keep_extension=False)
     if picked.platform == "psx":
+        from .psyqsym import discover
+
+        with contextlib.suppress(RomError, struct.error, IndexError):
+            picked.debug_files = discover(psx._Disc(src))
         main = (picked.info["load"], picked.info["load"] + picked.info["size"] - 0x800)
     else:
         segs = overlays._elf_segments(raw) or []

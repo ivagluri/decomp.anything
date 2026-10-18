@@ -804,6 +804,52 @@ class ViewsMixin:
         except Exception:
             logging.getLogger(__name__).debug("automatic PS1 compiler probe unavailable", exc_info=True)
 
+    def import_psx_debug(self, slug: str, files: list[tuple[str, bytes]], apply: bool = False,
+                         unit: str | None = None) -> dict:
+        from ..rom import psyqsym
+
+        proj = self._project(slug)
+        if self.fork_slug(slug) or self.cfg(proj).get("platform") != "psx":
+            raise NetworkError("debug information import requires a PS1 ROM project")
+        if self._link(slug) is not None:
+            raise NetworkError("import debug information on the room's host copy")
+        image, segments = self._rom(proj)
+        report = psyqsym.inspect(files, [(s.name, image[s.rom_start:s.rom_end], s.vram) for s in segments],
+                                 [dict(f) for f in self.store.all("SELECT * FROM functions WHERE project_id=?", proj["id"])], unit)
+        report["applied"] = 0
+        if apply:
+            with self.store.tx() as db:
+                for hit in report["hits"]:
+                    fid = hit["function_id"]
+                    if fid and db.execute("SELECT 1 FROM claims WHERE function_id=?", (fid,)).fetchone():
+                        continue
+                    existing = db.execute("SELECT address FROM symbols WHERE project_id=? AND name=?", (proj["id"], hit["name"])).fetchone()
+                    if existing and existing["address"] != hit["address"]:
+                        continue
+                    # Keep canonical names and all source intact; aliases resolve at the same linked address.
+                    db.execute("INSERT OR IGNORE INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?, 'alias')",
+                               (proj["id"], hit["name"], hit["address"], hit.get("size", 0)))
+                    if fid:
+                        fn = db.execute("SELECT meta FROM functions WHERE id=?", (fid,)).fetchone()
+                        meta = json.loads(fn["meta"] or "{}")
+                        meta["debug"] = {k: v for k, v in hit.items() if k != "function_id"}
+                        db.execute("UPDATE functions SET meta=? WHERE id=?", (json.dumps(meta), fid))
+                    report["applied"] += 1
+            self._layout_changed(proj["id"])
+            for key in list(self._syms):
+                if isinstance(key, tuple) and key[0] == proj["id"]:
+                    self._syms.pop(key, None)
+        summary = {**report, "hits": report["hits"][:100]}
+        def save(cfg):
+            cfg["debug_information"] = summary
+            if apply and cfg.get("mapping"):
+                owners = cfg["mapping"]["symbol_units"]
+                for hit in report["hits"]:
+                    owners.setdefault(hit["name"], hit["unit"])
+
+        self._update_cfg(slug, save)
+        return summary
+
     def small_data_evidence(self, slug: str) -> dict:
         from ..rom import small_data
 
@@ -813,7 +859,8 @@ class ViewsMixin:
             raise NetworkError("small-data inspection requires a PS1 ROM project")
         report = small_data.analyze(
             [dict(r) for r in self.store.all("SELECT * FROM functions WHERE project_id=? AND status IN ('open','matched')", proj["id"])],
-            [dict(r) for r in self.store.all("SELECT * FROM symbols WHERE project_id=? AND kind<>'func'", proj["id"])], cfg.get("gp", 0))
+            [dict(r) for r in self.store.all("SELECT * FROM symbols WHERE project_id=? AND kind NOT IN ('func','alias')",
+                                             proj["id"])], cfg.get("gp", 0))
         report["gp_source"] = "header" if cfg.get("rom", {}).get("gp") else "entry" if cfg.get("gp") else "unused or unresolved"
         for unit, row in report["units"].items():
             profile = compiler_settings(cfg, unit)

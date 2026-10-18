@@ -484,7 +484,7 @@ class RomEditMixin:
             # The function `old` names; by address only when that is unambiguous (banks and overlays share
             # addresses: another unit's function at the same address must keep its name)
             row = db.execute("SELECT id FROM functions WHERE project_id=? AND name=?", (proj["id"], old)).fetchone()
-            if row is None:
+            if row is None and not (old in syms.by_name and syms.by_name[old].kind == "alias"):
                 at = db.execute("SELECT id FROM functions WHERE project_id=? AND vram=?", (proj["id"], addr)).fetchall()
                 row = at[0] if len(at) == 1 else None
             if row is not None:

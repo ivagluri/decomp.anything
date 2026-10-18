@@ -535,6 +535,11 @@ class CreationMixin:
                                                   None, "basic types", now, ""))
             self._event(db, pid, None, "import", f"{len(res.functions)} functions from {info['title']}")
         log(f"ready: {len(res.functions)} functions to decompile")
+        if picked.debug_files:
+            try:
+                self.import_psx_debug(slug, picked.debug_files, apply=True)
+            except ValueError as exc:
+                log(f"debug information skipped: {exc}")
         if picked.platform == "psx" and self.auto_probe_compilers and (
                 (seeds.available() and toolchains.installed(toolchain)) or
                 any((self.workspace / ".decomp" / "psyq-signatures").glob("*.json"))):
