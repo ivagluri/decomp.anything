@@ -64,9 +64,9 @@ def register(ctx: ServerContext) -> None:
 
     def p_compiler(slug, request, data):
         if data.get("unit"):
-            net.set_unit_compiler(slug, str(data["unit"]), data.get("toolchain"), data.get("flags"))
+            net.set_unit_compiler(slug, str(data["unit"]), data.get("toolchain"), data.get("flags"), data.get("aspsx"))
         else:
-            net.set_compiler(slug, str(data.get("toolchain", "")), data.get("flags"))
+            net.set_compiler(slug, str(data.get("toolchain", "")), data.get("flags"), data.get("aspsx"))
         return net.overview(slug)
 
     def p_analyze_entry(slug, request, data):

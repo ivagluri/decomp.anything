@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .. import hostenv, scoring, toolchains, tracefile
 from ..network import NetworkError
+from ..project import compiler_settings
 from ..rom import buildinfo, detect, pe, sms_profile
 from .asmtrack import ASM_ARCHS
 from .platform import (
@@ -280,6 +281,7 @@ class ViewsMixin:
             "detected": (detected or {}) | ({"suggested_flags": rom.get("suggested_flags") or [],
                                             "flag_evidence": rom.get("flag_evidence") or []} if detected else {}),
             "compiler": {"toolchain": tc.id, "name": SHORT_NAMES.get(tc.id, tc.name), "flags": cfg["compiler"]["flags"],
+                         "aspsx": cfg["compiler"].get("aspsx", ""),
                          "units": cfg["compiler"].get("units", {}),
                          "unit_names": [r["unit"] for r in self.store.all(
                              "SELECT DISTINCT unit FROM functions WHERE project_id=? ORDER BY unit", proj["id"])],
@@ -740,7 +742,8 @@ class ViewsMixin:
                 "kept": len(kept), "broke": len(broke), "failed": len(failed), "sampled": step > 1,
                 "broke_names": broke[:8], "failed_names": failed[:5]}
 
-    def set_compiler(self, slug: str, toolchain: str, flags: list[str] | None = None) -> None:
+    def set_compiler(self, slug: str, toolchain: str, flags: list[str] | None = None,
+                     aspsx: str | None = None) -> None:
         proj = self._project(slug)
         if self.is_analysis(proj):
             raise NetworkError("an analysis project doesn't compile: its agents read the target with REA")
@@ -754,10 +757,13 @@ class ViewsMixin:
         if tc.id != cfg["compiler"].get("toolchain"):
             cfg["compiler"].pop("cmd", None)
         cfg["compiler"] = {"timeout": 20} | cfg["compiler"] | {"toolchain": tc.id, "flags": tc.flags if flags is None else flags}
+        if aspsx is not None:
+            self._check_aspsx(tc.id, aspsx)
+            cfg["compiler"]["aspsx"] = aspsx
         self._save_compiler(proj, cfg)
 
     def set_unit_compiler(self, slug: str, unit: str, toolchain: str | None = None,
-                          flags: list[str] | None = None) -> None:
+                          flags: list[str] | None = None, aspsx: str | None = None) -> None:
         """Set a source unit's compiler, or remove its override when no settings are supplied."""
         if self.fork_slug(slug):
             raise NetworkError("a fork builds with the project's own compilers and flags")
@@ -770,19 +776,39 @@ class ViewsMixin:
             raise NetworkError("flags must be a list of strings")
         cfg = self.cfg(proj)
         units = cfg["compiler"].setdefault("units", {})
-        profile: dict = {}
+        profile: dict = dict(units.get(unit, {})) if toolchain is not None or flags is not None or aspsx is not None else {}
         if toolchain is not None:
             profile["toolchain"] = toolchains.get(arch_toolchain(toolchain, cfg.get("arch") or "")).id
         if flags is not None:
             profile["flags"] = flags
+        if aspsx is not None:
+            self._check_aspsx(profile.get("toolchain") or cfg["compiler"]["toolchain"], aspsx)
+            profile["aspsx"] = aspsx
         if profile:
             units[unit] = profile
         else:
             units.pop(unit, None)
         self._save_compiler(proj, cfg, unit)
 
+    @staticmethod
+    def _check_aspsx(toolchain: str, aspsx: str) -> None:
+        from ..psx_compile import validate_version
+
+        if aspsx:
+            try:
+                validate_version(aspsx)
+            except ValueError as e:
+                raise NetworkError(str(e)) from None
+            if toolchains.get(toolchain).platform != "PS1":
+                raise NetworkError("ASPSX emulation requires a PS1 compiler")
+            toolchains.require("maspsx")
+            toolchains.require("binutils-mips")
+
     def _save_compiler(self, proj, cfg: dict, unit: str | None = None) -> None:
         """Store new compiler settings once the functions they apply to still match under them."""
+        for name in [None, *cfg["compiler"].get("units", {})]:
+            settings = compiler_settings(cfg, name)
+            self._check_aspsx(settings["toolchain"], settings.get("aspsx", ""))
         proposed = dict(proj) | {"config": json.dumps(cfg)}
         affected = self.store.all("SELECT * FROM functions WHERE project_id=? AND status='matched'", proj["id"])
         if unit is not None:
