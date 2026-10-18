@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import time
 from pathlib import Path
 
@@ -282,6 +283,7 @@ class ViewsMixin:
                                             "flag_evidence": rom.get("flag_evidence") or []} if detected else {}),
             "compiler": {"toolchain": tc.id, "name": SHORT_NAMES.get(tc.id, tc.name), "flags": cfg["compiler"]["flags"],
                          "aspsx": cfg["compiler"].get("aspsx", ""),
+                         "probe": cfg.get("compiler_probe"),
                          "units": cfg["compiler"].get("units", {}),
                          "unit_names": [r["unit"] for r in self.store.all(
                              "SELECT DISTINCT unit FROM functions WHERE project_id=? ORDER BY unit", proj["id"])],
@@ -762,6 +764,37 @@ class ViewsMixin:
             cfg["compiler"]["aspsx"] = aspsx
         self._save_compiler(proj, cfg)
 
+    def _automatic_compiler_probe(self, slug: str) -> None:
+        try:
+            self.probe_compiler(slug, log=lambda _: None)
+        except Exception:
+            logging.getLogger(__name__).debug("automatic PS1 compiler probe unavailable", exc_info=True)
+
+    def probe_compiler(self, slug: str, unit: str | None = None, expanded: bool = False, log=print) -> dict:
+        from ..rom import psx_probe
+
+        if self.fork_slug(slug):
+            raise NetworkError("a fork uses its own build configuration")
+        proj = self._project(slug)
+        cfg = self.cfg(proj)
+        if cfg.get("platform") != "psx":
+            raise NetworkError("compiler configuration probes currently support PS1 projects")
+        if unit is not None and not self.store.one("SELECT 1 FROM functions WHERE project_id=? AND unit=?", proj["id"], unit):
+            raise NetworkError(f"unknown source unit {unit!r}")
+        if not self._probe_lock.acquire(blocking=False):
+            raise NetworkError("another compiler probe is running; wait for its result")
+        try:
+            report = psx_probe.run(self, proj, unit, expanded, log)
+
+            def save(current):
+                report["stale"] = current["compiler"] != cfg["compiler"]
+                current["compiler_probe"] = report
+
+            self._update_cfg(slug, save)
+            return report
+        finally:
+            self._probe_lock.release()
+
     def set_unit_compiler(self, slug: str, unit: str, toolchain: str | None = None,
                           flags: list[str] | None = None, aspsx: str | None = None) -> None:
         """Set a source unit's compiler, or remove its override when no settings are supplied."""
@@ -809,6 +842,8 @@ class ViewsMixin:
         for name in [None, *cfg["compiler"].get("units", {})]:
             settings = compiler_settings(cfg, name)
             self._check_aspsx(settings["toolchain"], settings.get("aspsx", ""))
+        if cfg.get("compiler_probe"):
+            cfg["compiler_probe"]["stale"] = True
         proposed = dict(proj) | {"config": json.dumps(cfg)}
         affected = self.store.all("SELECT * FROM functions WHERE project_id=? AND status='matched'", proj["id"])
         if unit is not None:

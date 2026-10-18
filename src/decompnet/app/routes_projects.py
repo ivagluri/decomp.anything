@@ -69,6 +69,10 @@ def register(ctx: ServerContext) -> None:
             net.set_compiler(slug, str(data.get("toolchain", "")), data.get("flags"), data.get("aspsx"))
         return net.overview(slug)
 
+    def p_compiler_probe(slug, request, data):
+        return {"job": jobs.start("compiler probe", lambda log: net.probe_compiler(
+            slug, str(data["unit"]) if data.get("unit") else None, bool(data.get("expanded")), log))}
+
     def p_analyze_entry(slug, request, data):
         entry = str(data.get("entry") or "")
         if not entry:
@@ -283,7 +287,8 @@ def register(ctx: ServerContext) -> None:
         "/api/function": (lambda s, r, d: net.function_detail(s, r.query_params.get("name", "")), ["GET"]),
         "/api/diff": (lambda s, r, d: net.function_diff(s, r.query_params.get("name", ""),
                                                         r.query_params.get("which", "latest")), ["GET"]),
-        "/api/compiler": (p_compiler, ["POST"]), "/api/compiler/preview":
+        "/api/compiler": (p_compiler, ["POST"]), "/api/compiler/probe": (p_compiler_probe, ["POST"]),
+        "/api/compiler/preview":
             (lambda s, r, d: net.preview_compiler(s, str(d.get("toolchain", "")), d.get("flags") or None), ["POST"]),
         "/api/project/recheck": (lambda s, r, d: net.recheck_project(s), ["POST"]),
         "/api/boundaries/repair": (lambda s, r, d: net.repair_boundaries(s), ["POST"]),

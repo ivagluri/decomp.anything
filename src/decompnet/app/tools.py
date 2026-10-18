@@ -353,6 +353,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "record_assistance": lambda net, agent, slug, function, summary, fallback_reason="":
         net.record_assistance(agent, slug, function, summary, fallback_reason),
     "project_info": lambda net, agent, slug: project_info(net, slug),
+    "probe_compiler": lambda net, agent, slug, unit="", expanded=False: json.dumps(
+        net.probe_compiler(slug, unit or None, bool(expanded), log=lambda _: None), indent=2),
     "claim_function": lambda net, agent, slug, function="", strategy="", count=1, track="":
         _claim(net, agent, slug, function, strategy, count, track),
     "get_function": lambda net, agent, slug, function: net.get_function(function, slug, agent),
@@ -404,7 +406,7 @@ HANDLERS: dict[str, Callable[..., str]] = {
 
 ROM_ONLY = {"get_context", "edit_context", "rename_symbol", "split_function", "merge_function", "retire_function",
             "import_debug_info", "export_debug_info", "compare_version", "write_source", "rea_tool",
-            "inspect_binary", "search_binary", "type_hint", "adopt_rea_names", "why_mismatch"}
+            "inspect_binary", "search_binary", "type_hint", "adopt_rea_names", "why_mismatch", "probe_compiler"}
 FORK_ONLY = {"edit_file", "file_status", "split_file"}
 ANALYSIS_ONLY = {"complete_function", "read_artifact_entry"}
 ANALYSIS_TOOLS = {"project_info", "claim_function", "get_function", "release_function", "complete_function",
@@ -550,6 +552,13 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]])
     async def project_info(ctx: Context) -> str:
         """Which game you're working on, its compiler, and progress so far."""
         return await run(ctx, "project_info")
+
+    @mcp.tool(meta=ALWAYS_LOAD)
+    async def probe_compiler(ctx: Context, unit: str = "", expanded: bool = False) -> str:
+        """Compare installed PS1 compiler settings on small C drafts in one unit. Returns ranked hypotheses,
+        exact linked match counts and confidence; does not change compiler settings or record matches.
+        Empty unit selects resident code. The expanded search uses more samples and a larger compile budget."""
+        return await run(ctx, "probe_compiler", unit=unit, expanded=expanded)
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def discover_assistance(ctx: Context, query: str = "", function: str = "", connect: bool = False,

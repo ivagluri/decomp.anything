@@ -251,7 +251,9 @@ class Network:
 
     def _compile_function(self, proj, fn, header: str, source: str):
         """Compile with the settings of the function's source unit (the project's own, or that unit's override)."""
-        cfg = json.loads(proj["config"])
+        cfg = json.loads(proj["config"] or "{}")
+        if not cfg.get("compiler"):  # nothing to resolve: the project compiles by its own means
+            return self._compile(proj, header, source)
         selected = compiler_settings(cfg, fn["unit"])
         effective = dict(proj) | {"config": json.dumps(cfg | {"compiler": selected})}
         return self._compile(effective, header, source)

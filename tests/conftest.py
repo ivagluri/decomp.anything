@@ -82,3 +82,7 @@ def _no_tool_downloads(monkeypatch):
     from decompnet.app.banked import BankedMixin
 
     monkeypatch.setattr(BankedMixin, "auto_install_tools", False)
+    # The configuration probe has dedicated tests; unrelated imports should not launch background compiles.
+    from decompnet.app.engine import RomNetwork
+
+    monkeypatch.setattr(RomNetwork, "auto_probe_compilers", False)

@@ -101,6 +101,8 @@ class RomNetwork(
     ViewsMixin,
     Network,
 ):
+    auto_probe_compilers = True
+
     def __init__(self, db_path: str | Path, workspace: Path, claim_ttl: int = 30 * 60, agent_secret: str | None = None):
         super().__init__(db_path, claim_ttl=claim_ttl)
         self.workspace = Path(workspace)
@@ -121,6 +123,7 @@ class RomNetwork(
         self._analysis_prefill_lock = threading.Lock()
         self._seed_locks: dict[int, threading.Lock] = {}
         self._seed_locks_lock = threading.Lock()
+        self._probe_lock = threading.Lock()
         self._last_expire_time: float = 0.0
         # ponytail: one archive extraction/import at a time. It is user-triggered and rare; this closes the
         # same-entry race between two tabs without a per-entry lock map.

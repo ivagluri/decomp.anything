@@ -20,11 +20,12 @@ import posixpath
 import re
 import shutil
 import tarfile
+import threading
 import time
 import zipfile
 from pathlib import Path
 
-from .. import rea, toolchains
+from .. import rea, seeds, toolchains
 from ..network import NetworkError
 from ..rom import buildinfo, debuginfo, detect, library, match, pe, split
 from ..rom.symbols import IDENT, Symbol, SymbolTable
@@ -510,6 +511,8 @@ class CreationMixin:
                                                   None, "basic types", now, ""))
             self._event(db, pid, None, "import", f"{len(res.functions)} functions from {info['title']}")
         log(f"ready: {len(res.functions)} functions to decompile")
+        if picked.platform == "psx" and self.auto_probe_compilers and seeds.available() and toolchains.installed(toolchain):
+            threading.Thread(target=self._automatic_compiler_probe, args=(slug,), daemon=True).start()
         if self.cfg(self._project(slug)).get("platform") in X86_PLATFORMS:
             try:
                 self.rea_inventory(slug, log=log)  # what the split cannot see: memory, strings, REA's extra procedures
