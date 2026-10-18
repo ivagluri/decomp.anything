@@ -535,6 +535,8 @@ class CreationMixin:
                                                   None, "basic types", now, ""))
             self._event(db, pid, None, "import", f"{len(res.functions)} functions from {info['title']}")
         log(f"ready: {len(res.functions)} functions to decompile")
+        if picked.platform == "psx":
+            self.identify_psx_bios(slug)
         if picked.debug_files:
             try:
                 self.import_psx_debug(slug, picked.debug_files, apply=True)

@@ -268,7 +268,10 @@ class RomNetwork(
                 aliases = self.store.all(
                     "SELECT f.* FROM functions f JOIN projects p ON p.id=f.project_id "
                     "JOIN symbols s ON s.project_id=f.project_id AND s.address=f.vram "
-                    "WHERE p.slug=? AND s.name=? AND s.kind='alias' AND json_extract(f.meta,'$.debug.unit')=f.unit",
+                    "WHERE p.slug=? AND s.name=? AND s.kind='alias' "
+                    "AND ((json_extract(f.meta,'$.debug.unit')=f.unit AND json_extract(f.meta,'$.debug.name')=s.name) "
+                    "OR (json_extract(f.meta,'$.bios.unit')=f.unit AND "
+                    "s.name IN (json_extract(f.meta,'$.bios.alias'),json_extract(f.meta,'$.bios.original_name'))))",
                     project, name)
                 if len(aliases) == 1:
                     return aliases[0]
@@ -627,6 +630,9 @@ class RomNetwork(
 
             n = count(fn["target"] or b"")
             debug = json.loads(fn["meta"] or "{}").get("debug")
+            bios = json.loads(fn["meta"] or "{}").get("bios")
+            if bios:
+                lines += ["", f"BIOS dispatch: {bios['name']}. {bios['note']}"]
             if debug:
                 details = debug.get("details", {})
                 lines += ["", "Debug evidence (verify types before editing context): " + json.dumps(
