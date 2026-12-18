@@ -6,7 +6,7 @@
 > Master System / Game Gear and Commodore 64 support, the PlayStation work from the 8-bit forks, fixes from other
 > forks, and Apple Silicon Macs as a tested host. [FORK_REVIEW.md](FORK_REVIEW.md) records where each piece came
 > from and what was left out; [FORK_WATCH.md](FORK_WATCH.md) lists the forks this one keeps an eye on. Credit for the
-> features goes to the people who wrote them.
+> features goes to the people who wrote them. (Implemented using Claude Code)
 
 **Point an AI agent at something you own and take it apart.** decomp.anything is a matching-decompilation and
 reverse-engineering workbench for games, Windows and Linux programs, apps, web pages, firmware and plain files.
