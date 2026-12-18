@@ -436,6 +436,8 @@ a.ghost, a.primary { text-decoration: none; }
 .session-top { display: flex; align-items: center; gap: 9px; }
 .session-top b { font-size: 14px; font-weight: 600; }
 .session-top .ghost { margin-left: auto; height: 26px; padding: 0 9px; font-size: 12px; }
+.session-top .ghost + .ghost { margin-left: 0; }  /* the first button pushes them right; the rest sit beside it */
+.session-top .ghost.icon { width: 26px; padding: 0; }
 .session .state { font-size: 12.5px; color: var(--muted); }
 .session .state.err { color: var(--miss); }
 .facts-line { font: 12px/1.45 var(--mono); color: var(--muted); }
