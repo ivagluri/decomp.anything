@@ -693,7 +693,11 @@ class RomNetwork(
                 db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
             return res
         platform = self.cfg(proj).get("platform")
-        if platform in BANKED_PLATFORMS:
+        if platform == "nes":
+            from ..rom.export_nes import export_nes
+
+            export = export_nes
+        elif platform in BANKED_PLATFORMS:
             from ..rom.export_gb import export_gb
 
             export = export_gb

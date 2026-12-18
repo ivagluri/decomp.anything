@@ -301,7 +301,7 @@ class ViewsMixin:
                                "reconstructed": agg["reconstructed"] or 0,
                                "pending": max(0, (agg["total"] or 0) - (agg["matched"] or 0)
                                               - (agg["reconstructed"] or 0))},
-            "exportable": cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", "gb", "gbc", *X86_PLATFORMS),
+            "exportable": cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", "gb", "gbc", "nes", *X86_PLATFORMS),
             "debug": cfg.get("debug"),
             "binary": cfg.get("rom", {}).get("program") if cfg.get("platform") in X86_PLATFORMS else None,
             # what REA added to this project (an import or Re-check): the memory map, and what it reported
@@ -520,6 +520,19 @@ class ViewsMixin:
         with self._diffs_lock:
             if key in self._diffs:
                 return self._diffs[key] | {"kind": kind}
+        if self._on_track(proj, fn):  # the assembly track: the judge's verdict on its text, not a C compile
+            from .asmtrack import judge_for
+
+            judge = judge_for(proj["arch"])
+            try:
+                v = judge.judge(self._routine(proj, fn), source)
+                out = {"rows": None, "asm": {"ok": v.ok, "same": v.same, "size": len(fn["target"] or b""),
+                                             "problems": v.problems}, "source": source}
+            except judge.AsmError as e:
+                out = {"rows": None, "error": str(e), "source": source}
+            with self._diffs_lock:
+                self._diffs[key] = out
+            return out | {"kind": "documented" if fn["status"] == "documented" else kind}
         result = self._compile(proj, ctx["header"], source)
         if not result.ok:
             out = {"rows": None, "error": result.log.strip()[-3000:] or "it didn't compile", "source": source}
@@ -576,9 +589,9 @@ class ViewsMixin:
         track = self._on_track(proj, fn)
         draft = None
         if track and not (fn["matched_source"] or fn["best_source"] or latest):
-            from ..rom import gb_asm  # a hand-written routine nobody has tried: the draft that rebuilds it
+            from .asmtrack import judge_for  # a hand-written routine nobody has tried: the draft that rebuilds it
 
-            draft = gb_asm.draft(self._routine(proj, fn))
+            draft = judge_for(proj["arch"]).draft(self._routine(proj, fn))
         elif not (fn["matched_source"] or fn["best_source"] or latest) and fn["seed"] is None:
             with self._fn_seed_lock(fn["id"]):
                 self._seed_for(fn, proj)

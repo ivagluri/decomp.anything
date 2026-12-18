@@ -22,9 +22,10 @@ from .. import toolchains
 from ..network import NetworkError
 from ..rom.symbols import AUTO_NAME
 
-BANKED_PLATFORMS = ("gb", "gbc")
-BANKED_ARCHS = ("sm83",)
-BANKED_TOOLS = {"sm83": ("gbdk-2020", "rgbds", "mgbdis")}
+BANKED_PLATFORMS = ("gb", "gbc", "nes")
+BANKED_ARCHS = ("sm83", "mos6502")
+BANKED_TOOLS = {"sm83": ("gbdk-2020", "rgbds", "mgbdis"), "mos6502": ("gbdk-2020", "cc65")}
+LABELS = {"sm83": "Game Boy", "mos6502": "NES"}
 
 GB_NOTES = (
     "### Game Boy (SDCC via GBDK-2020)",
@@ -47,6 +48,41 @@ GB_NOTES = (
 )
 
 
+NES_NOTES = (
+    "### NES (SDCC 6502 via GBDK-2020)",
+    "- **Define the function with its own name** (e.g. `void func_001_c200(void) { }`): the compiled "
+    "object must contain the symbol the app is judging, or the compile is reported as an error.",
+    "- Calling convention: the first byte argument arrives in A and the second in X; a 16-bit first argument is A (low) "
+    "and X (high). Further arguments are static variables named `<function>_PARM_<n>` (the third byte argument of "
+    "`add3` is `add3_PARM_3`). A byte result leaves in A, a 16-bit result in A (low) and X (high). Write C and let "
+    "the target assembly tell you which registers it used.",
+    "- **Static memory.** SDCC keeps those parameters, and the locals it cannot hold in registers, in RAM named "
+    "`_<function>_PARM_<n>` and `_<function>_<variable>_<n>_<n>`. The assembler counts them from zero, so a function "
+    "that uses one cannot match until the build knows the ROM's address for it: write a comment "
+    "`/* pin add3_PARM_3 = 0x0375 */` anywhere in your source (`/* pin fill_v = 0x0378 */` also matches a local "
+    "`v` of `fill`, whose compiler-added numbers change). Read the address off the target assembly; the compile "
+    "output lists what is still at address 0.",
+    "- Hardware registers and any absolute memory are **volatile pointers**: `*(volatile u8 *)0x2000 = v;` compiles "
+    "to `sta $2000`, `return *(volatile u8 *)0x2002;` to `lda $2002`. A file-scope `__at(0x0365) u8 table[16];` "
+    "puts a global at that address.",
+    "- To call another function, declare it and call it by name (`void func_001_c357(void);` … `func_001_c357();`) — "
+    "the ROM's own address is substituted, so the call is byte-exact. SDCC turns a call in tail position into `jmp`.",
+    "- The compiler's zero-page registers (`DPTR`, `REGTEMP`, the return slots) are at the addresses GBDK-2020's "
+    "startup code gives them ($32, $34 and $3C onward). A game not built with GBDK may keep them elsewhere.",
+    "- There is no m2c draft for the 6502: the target assembly is the specification. Most NES games were written in "
+    "assembly, so many functions will not have a C form that matches.",
+    "- **Matches must come from C**: inline assembly (`__asm`), `__naked`, pragmas and `#include <…>` "
+    "are rejected by the source policy, exactly as on every other platform.",
+)
+
+
+def lane(arch: str):
+    """The console lane that splits a banked project's ROM: rom/gb.py or rom/nes.py."""
+    from ..rom import gb, nes
+
+    return nes if arch == "mos6502" else gb
+
+
 def with_edges(meta: str | None, edges: dict | None) -> str | None:
     """A function's meta with where its calls into the switchable bank go (offset -> ROM offset)."""
     m = json.loads(meta or "{}")
@@ -58,9 +94,12 @@ def with_edges(meta: str | None, edges: dict | None) -> str | None:
 
 
 def segments(info: dict) -> list[dict]:
-    """One segment per 16 KiB bank, at the CPU address it runs at: bank 0 at 0x0000, the others in the window."""
-    from ..rom import gb
+    """One segment per bank, at the CPU address it runs at: the Game Boy's 16 KiB banks (bank 0 at 0x0000, the others
+    in the window), or the NES's as its mapper shows them at power-on (rom/nes.py)."""
+    from ..rom import gb, nes
 
+    if info.get("platform") == "nes":
+        return nes.segments(info)
     return [{"name": f"bank{b:03d}", "rom_start": b * gb.BANK_SIZE, "rom_end": min((b + 1) * gb.BANK_SIZE, info["size"]),
              "vram": 0 if b == 0 else 0x4000}
             for b in range(max(1, -(-info["size"] // gb.BANK_SIZE)))]
@@ -107,6 +146,33 @@ class BankedMixin:
             except Exception as e:  # noqa: BLE001 offline, a bad download...: the import still works, with less
                 log(f"couldn't install {tc.name}: {e}")
 
+    def _reopen_banked(self, proj, log) -> bool:
+        """A banked project imported before its C toolchain was installed, imported again now that it is: repaired in
+        place (its compiler profile, and the functions set aside only for want of the toolchain opened), keeping every
+        bit of work in it. True when something changed."""
+        from ..rom import gb_build
+
+        cfg = self.cfg(proj)
+        compiler = dict(cfg.get("compiler") or {})
+        if compiler.get("provenance") != "unavailable" or not gb_build.available(proj["arch"]):
+            return False
+        compiler["toolchain"] = compiler.get("toolchain") or gb_build.TOOLCHAIN
+        compiler.setdefault("flags", ["--fsigned-char"])
+        compiler["provenance"] = "explicit"
+        compiler["note"] = "SDCC/GBDK-2020 through decompnet.rom.gb_build (absolute symbol mode)"
+        cfg["compiler"] = compiler
+        with self.store.tx() as db:
+            db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
+            total = db.execute("SELECT COUNT(*) FROM functions WHERE project_id=?", (proj["id"],)).fetchone()[0]
+            aside = db.execute("SELECT COUNT(*) FROM functions WHERE project_id=? AND status='asm'",
+                               (proj["id"],)).fetchone()[0]
+            if total and total == aside:  # every function set aside, none by a rule: read-only for want of the toolchain
+                db.execute("UPDATE functions SET status='open' WHERE project_id=? AND status='asm'", (proj["id"],))
+            self._event(db, proj["id"], None, "import", "the C toolchain is installed now: functions opened")
+        log(f"{proj['slug']} was imported before the C toolchain was installed; it was repaired in place and its "
+            "functions opened")
+        return True
+
     @staticmethod
     def _store_regions(db, project_id: int, regions: list) -> None:
         """The stretches of a banked project's ROM its split found aren't code: (flat, size, kind, why) each."""
@@ -117,21 +183,24 @@ class BankedMixin:
     # ------------------------------------------------------------------ import
 
     def _import_banked(self, picked, slug: str, workdir: Path, log, context_header: str) -> str:
-        """Game Boy / Game Boy Color: functions found by mgbdis (checked by rebuilding the ROM with RGBDS) or the
-        built-in call-graph split. Matching is live when GBDK-2020 is installed; without it the project stays
-        readable (functions shown as assembly), rather than handing out work nobody can judge."""
-        from ..rom import gb, gb_build
+        """Game Boy / Game Boy Color (functions found by mgbdis, checked by rebuilding the ROM with RGBDS, or the
+        built-in call-graph split) and NES (the 6502 split, banks as the mapper shows them). Matching is live when
+        GBDK-2020 is installed; without it the project stays readable (functions shown as assembly), rather than
+        handing out work nobody can judge."""
+        from ..rom import gb_build
 
-        info, arch = picked.info, "sm83"
+        info = picked.info
+        arch = "mos6502" if picked.platform == "nes" else "sm83"
+        label = LABELS[arch]
         self._ensure_tools(BANKED_TOOLS[arch], log)
         report: dict = {}
-        fns = gb.split(workdir / picked.filename, workdir, log=log, report=report)
+        fns = lane(arch).split(workdir / picked.filename, workdir, log=log, report=report)
         matchable = gb_build.available(arch)
         # named even when not installed: the overview reads it (and says it is missing)
         compiler = {"toolchain": gb_build.TOOLCHAIN, "flags": ["--fsigned-char"], "timeout": 120,
                     "provenance": "explicit" if matchable else "unavailable",
                     "note": ("SDCC/GBDK-2020 through decompnet.rom.gb_build (absolute symbol mode)" if matchable else
-                             "the Game Boy C toolchain (GBDK-2020) is not installed: install it from Setup, or import "
+                             f"the {label} C toolchain (GBDK-2020) is not installed: install it from Setup, or import "
                              "the game again")}
         cfg = {
             "kind": "rom", "platform": info["platform"], "big_endian": False, "gp": 0, "arch": arch,
@@ -144,12 +213,14 @@ class BankedMixin:
                       "confirmed_at": time.time()},
             "context": {"file": None},
         }
-        approx = " · approximate split (mgbdis and rgbds not installed)" if cfg["splitter"] == "built-in" else ""
-        lane = "matched with SDCC/GBDK-2020" if matchable else "reading lane only (no C toolchain yet)"
+        approx = (" · approximate split (mgbdis and rgbds not installed)"
+                  if arch == "sm83" and cfg["splitter"] == "built-in" else "")
+        mode = info["region"] if arch == "mos6502" else info["cgb"]["mode"]
+        status = "matched with SDCC/GBDK-2020" if matchable else "reading lane only (no C toolchain yet)"
         with self.store.tx() as db:
             pid = db.execute("INSERT INTO projects(slug,name,description,arch,big_endian,root,config) VALUES(?,?,?,?,?,?,?)",
                              (slug, info["title"],
-                              f"{info['cartridge']} · {info['cgb']['mode']} · {len(fns)} functions · {lane}{approx}",
+                              f"{info['cartridge']} · {mode} · {len(fns)} functions · {status}{approx}",
                               arch, 0, str(workdir), json.dumps(cfg))).lastrowid
             names: set[str] = set()
             for f in fns:
@@ -163,7 +234,7 @@ class BankedMixin:
         if matchable:
             log(f"ready: {len(fns)} functions to decompile with SDCC/GBDK-2020 ({gb_build.TOOLCHAIN})")
         else:
-            log(f"ready: {len(fns)} functions disassembled. The C toolchain (GBDK-2020) is not installed, "
+            log(f"ready: {len(fns)} functions disassembled. The {label} C toolchain (GBDK-2020) is not installed, "
                 "so they are shown as assembly until it is")
         return slug
 
@@ -210,6 +281,8 @@ class BankedMixin:
         from ..rom import gb_hw
 
         text = fn["asm"] or ""
+        if proj["arch"] != "sm83":  # (the NES lane's listing is the function's own, with its names already)
+            return text
         if fn["target"] and _listed(text) != (fn["n_insns"] or 0):
             text = self._sm83_listing(proj, fn)
         mbc = self.cfg(proj)["rom"].get("mbc") or ""
@@ -240,21 +313,19 @@ class BankedMixin:
         return "; the whole function, from its bytes\n" + "\n".join(tidy(line) for line in lines)
 
     def _banked_brief(self, fn, proj) -> list[str]:
-        return ["", *GB_NOTES]
+        return ["", *(NES_NOTES if proj["arch"] == "mos6502" else GB_NOTES)]
 
     # ------------------------------------------------------------------ split again
 
     def resplit_banked(self, slug: str, apply: bool = False, log=print) -> dict:
-        """Split a Game Boy game again with this version's splitter, keeping the work done on it: a function whose
+        """Split a Game Boy or NES game again with this version's splitter, keeping the work done on it: a function whose
         start, address and bytes don't change keeps its row (name, status, attempts, notes); a matched function is
         never removed (new functions that would overlap it are left out); notes on a function that goes move to the
         new function that covers its start (else to the project). Without `apply`, only says what would change."""
-        from ..rom import gb
-
         proj = self._project(slug)
         cfg = self.cfg(proj)
         if not self.is_banked(proj):
-            raise NetworkError("splitting again is for Game Boy projects")
+            raise NetworkError("splitting again is for Game Boy and NES projects")
         if slug in self.links:
             raise NetworkError("a room member's copy follows its host's split: the host splits again")
         root = Path(proj["root"])
@@ -262,7 +333,7 @@ class BankedMixin:
         if not rom_path.is_file():
             raise NetworkError(f"the project's copy of the game ({cfg['rom']['file']}) isn't in its folder any more")
         report: dict = {}
-        fns = gb.split(rom_path, root, log=log, report=report)
+        fns = lane(proj["arch"]).split(rom_path, root, log=log, report=report)
         old = self.store.all("SELECT * FROM functions WHERE project_id=?", proj["id"])
         by_off = {r["rom_offset"]: r for r in old if r["rom_offset"] is not None}
         kept, fresh = set(), []

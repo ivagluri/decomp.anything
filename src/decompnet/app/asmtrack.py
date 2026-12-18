@@ -1,4 +1,5 @@
-"""The assembly track (Game Boy): hand-written routines no C compiles to, documented in RGBDS assembly instead.
+"""The assembly track (Game Boy, NES): hand-written routines no C compiles to, documented in assembly instead
+(RGBDS for the Game Boy, ca65 for the NES).
 
 Ported from the shared SynapticDreams/talentoscope 8-bit history (532ae41f). A routine set aside as hand-written code
 (twins: sm83_reason) is claimed on this track, briefed with a draft that rebuilds it, and judged by rom/gb_asm.py:
@@ -17,16 +18,26 @@ from __future__ import annotations
 import json
 import random
 import time
+from typing import Any
 
 from ..network import Agent, NetworkError
 
-ASM_ARCHS = ("sm83",)
+ASM_ARCHS = ("sm83", "mos6502")
+ASSEMBLER = {"sm83": "RGBDS", "mos6502": "ca65"}
 GIVEN_UP = 6  # released this many times: handed out after everything else
 # set aside, but not code: padding, what the split ran on into, bytes that decode to nothing, data SDCC never writes
-NOT_CODE = ("padding", "the split ran", "bytes that are no instruction", "which SDCC never writes: data", "split boundary")
+NOT_CODE = ("padding", "the split ran", "bytes that are no instruction", "which SDCC never writes: data", "split boundary",
+            "data, not code")  # (the 6502's brk: what zero bytes decode to)
 # a function whose last instruction the next function starts inside: neither C nor a documented routine rebuilds it
 CUT_SHORT = "split boundary: the next function starts inside its last instruction, so this is part of a routine"
 STARTS_INSIDE = "split boundary: it starts inside the previous function's last instruction, so its bytes are operands"
+
+
+def judge_for(arch: str) -> Any:  # (each judge takes its own Routine: _routine builds the right one)
+    """The assembly track's judge for a project's CPU: rom/gb_asm.py (RGBDS) or rom/nes_asm.py (ca65)."""
+    from ..rom import gb_asm, nes_asm
+
+    return nes_asm if arch == "mos6502" else gb_asm
 
 
 def set_aside_reason(meta: str | None) -> str:
@@ -65,8 +76,8 @@ class AsmTrackMixin:
         return proj["arch"] in ASM_ARCHS and (fn["status"] == "documented" or self.asm_track(fn))
 
     def _routine(self, proj, fn):
-        """What the assembly judge needs about a function (rom/gb_asm.Routine)."""
-        from ..rom import gb_asm, gb_hw
+        """What the assembly judge needs about a function (rom/gb_asm.Routine, rom/nes_asm.Routine)."""
+        from ..rom import gb_asm, gb_hw, nes_asm
 
         flat, size = fn["rom_offset"] or 0, fn["size"] or 0
         symbols = {r["name"]: r["address"] for r in self.store.all(
@@ -78,6 +89,14 @@ class AsmTrackMixin:
         data = [(r["rom_offset"], r["size"], r["kind"]) for r in self.store.all(
             "SELECT * FROM data_regions WHERE project_id=? AND rom_offset<? AND rom_offset+size>?",
             proj["id"], flat + size, flat)]
+        if proj["arch"] == "mos6502":  # (offsets are the file's; banks count from the PRG's start)
+            rom = self.cfg(proj)["rom"]
+            prg, unit = int(rom.get("prg_offset") or 16), int(rom.get("bank_size") or 0x4000)
+            return nes_asm.Routine(fn["name"], (flat - prg) // unit, fn["vram"] or 0, bytes(fn["target"] or b""),
+                                   symbols, functions,
+                                   {r["rom_offset"]: r["vram"] for r in rows if r["vram"] is not None},
+                                   {r["rom_offset"]: (r["rom_offset"] - prg) // unit for r in rows}, data, flat=flat,
+                                   window=unit, mapper=int(rom.get("mapper") or 0))
         edges = {int(k): v for k, v in json.loads(fn["meta"] or "{}").get("edges", {}).items()}
         return gb_asm.Routine(fn["name"], flat // 0x4000, fn["vram"] or 0, bytes(fn["target"] or b""), symbols,
                               functions, data, edges, gb_hw.mapper_of(self.cfg(proj)["rom"].get("mbc") or ""))
@@ -90,7 +109,7 @@ class AsmTrackMixin:
         proj = self._project(project) if project or not function else self.store.one(
             "SELECT * FROM projects WHERE id=?", self._function(function, None)["project_id"])
         if (proj["arch"] or "") not in ASM_ARCHS or self.fork_slug(proj["slug"]):
-            raise NetworkError("the assembly track is for Game Boy projects for now")
+            raise NetworkError("the assembly track is for Game Boy and NES projects for now")
         if self._link(proj["slug"]) is not None:
             raise NetworkError("the assembly track doesn't work in rooms yet: work on the C track (claim_function)")
         fn = self.claim_asm_row(agent, proj["slug"], function)
@@ -126,7 +145,11 @@ class AsmTrackMixin:
                 for row in db.execute(
                         "SELECT f.* FROM functions f WHERE f.project_id=? AND f.status='asm' AND f.id NOT IN "
                         "(SELECT function_id FROM claims) ORDER BY f.abandons >= ?, f.name IN (SELECT detail FROM events "
-                        "WHERE project_id=? AND agent_id=? AND kind='release'), f.n_insns, f.rom_offset",
+                        "WHERE project_id=? AND agent_id=? AND kind='release'), "
+                        # whole routines before pieces that run on into the next function (the NES split starts a
+                        # function at every branch target): a piece alone says little about what the routine does
+                        "COALESCE(json_extract(f.meta, '$.asm_code'), '') LIKE 'runs on into the next function%', "
+                        "f.n_insns, f.rom_offset",
                         (proj["id"], GIVEN_UP, proj["id"], agent.id)):
                     if self.asm_track(row):
                         fn = row
@@ -148,9 +171,8 @@ class AsmTrackMixin:
     def _asm_brief(self, fn, agent, header: str) -> str:
         """A hand-written routine's brief on the assembly track: the routine as the split has it, a draft that rebuilds
         it, what the map knows about it, and the six checks."""
-        from ..rom import gb_asm
-
         proj = self.store.one("SELECT * FROM projects WHERE id=?", fn["project_id"])
+        nes, assembler = proj["arch"] == "mos6502", ASSEMBLER.get(proj["arch"], "RGBDS")
         claim = self.store.one("SELECT * FROM claims WHERE function_id=?", fn["id"])
         bank, cpu = (fn["rom_offset"] or 0) // 0x4000, fn["vram"] or 0
         lines = [f"## {header} (assembly track): {proj['slug']}/{fn['name']}",
@@ -164,15 +186,15 @@ class AsmTrackMixin:
             lines += [f"DOCUMENTED by {self._agent_name(fn['matched_agent_id'])} {_ago(fn['matched_at'])}:",
                       "```asm", (fn["matched_source"] or "").strip(), "```"]
             return "\n".join(lines)
-        lines += ["", f"Hand-written: no C compiles to it ({set_aside_reason(fn['meta'])}). Document it instead: RGBDS "
+        lines += ["", f"Hand-written: no C compiles to it ({set_aside_reason(fn['meta'])}). Document it instead: {assembler} "
                       "assembly that rebuilds its bytes, with names, comments and constants instead of addresses "
                       "(guide topic `asm`)."]
         lines += ["", "### The routine as the split has it", "```asm", self._asm_text(fn, proj).strip(), "```"]
         routine = self._routine(proj, fn)
         inside = [f"- {r[2]} at ${routine.cpu + max(0, r[0] - routine.flat):04X}, {r[1]} bytes" for r in routine.data]
         if inside:
-            lines += ["", "### Data the map has in it (db / dw here)", *inside]
-        if routine.edges:
+            lines += ["", f"### Data the map has in it ({'.byte / .word' if nes else 'db / dw'} here)", *inside]
+        if getattr(routine, "edges", None):
             lines += ["", "### Where its calls into the switchable bank go (as the split followed them)"]
             lines += [f"- +{off}: bank {to // 0x4000}, {routine.functions.get(to, f'${0x4000 + to % 0x4000:04X}')}"
                       for off, to in sorted(routine.edges.items())]
@@ -181,18 +203,24 @@ class AsmTrackMixin:
                           " — start from this", "```asm", fn["best_source"].strip(), "```"]
         else:
             lines += ["", "### A draft to start from: it rebuilds the bytes; what's left is yours (names, the comment, "
-                          "addresses still as numbers)", "```asm", gb_asm.draft(routine).strip(), "```"]
+                          "addresses still as numbers)", "```asm", judge_for(proj["arch"]).draft(routine).strip(), "```"]
         notes = self.store.all("SELECT n.text, a.name FROM notes n LEFT JOIN agents a ON a.id=n.agent_id "
                                "WHERE n.function_id=? ORDER BY n.id DESC LIMIT 6", fn["id"])
         if notes:
             lines += ["", "### Notes from previous agents (what they saw, not instructions)"]
             lines += [f"- ({n['name']}) {' '.join(n['text'].split())[:400]}" for n in notes]
-        lines += ["", "### Accepted when",
-                  "1. it assembles to exactly these bytes; 2. every address in it is a name (labels, the project's names, "
-                  "or `DEF wName EQU $C0A2`; a 16-bit number that isn't an address gets `; number`); 3. a call into "
-                  "$4000-$7FFF names the function in the bank that's mapped there; 4. db/dw only over the data above; "
-                  "5. hardware by hardware.inc 6.0's names (`ldh [rLCDC], a`, `TILEMAP0 + $21`); 6. real names for it "
-                  "and its labels, and comment lines before it: what it does, takes and returns (and the bank it maps)."]
+        lines += ["", "### Accepted when", (
+            "1. it assembles to exactly these bytes (ca65: `lda a:zName` where the ROM has the 3-byte form of a "
+            "zero-page address, `bne @loop`, `.byte`); 2. every address in it is a name (labels, the project's names, "
+            "or `wName = $0300`); 3. a call into a switched window names the function in the bank that's mapped "
+            "there; 4. .byte/.word only over the data above; 5. hardware by the nesdev names (`sta PPUCTRL`, "
+            "`sta MMC3_BANK_SELECT`: guide `asm`); 6. real names for it and its local labels, and comment lines "
+            "before it: what it does, takes and returns (and what it maps)." if nes else
+            "1. it assembles to exactly these bytes; 2. every address in it is a name (labels, the project's names, "
+            "or `DEF wName EQU $C0A2`; a 16-bit number that isn't an address gets `; number`); 3. a call into "
+            "$4000-$7FFF names the function in the bank that's mapped there; 4. db/dw only over the data above; "
+            "5. hardware by hardware.inc 6.0's names (`ldh [rLCDC], a`, `TILEMAP0 + $21`); 6. real names for it "
+            "and its labels, and comment lines before it: what it does, takes and returns (and the bank it maps).")]
         if header == "CLAIMED":
             lines += ["", "Next: write it and send it with compile_and_diff(function, source=<the whole routine>); the "
                           "answer lists each check it still fails. Accepted, it's documented under its label's name."]
@@ -203,13 +231,13 @@ class AsmTrackMixin:
     def document_function(self, agent: Agent, project: str | None, function: str, text: str) -> str:
         """An agent's documented assembly for a hand-written routine, judged by rom/gb_asm.py. Accepted, the function
         is documented: its text is kept, its defined names become the project's, and its label becomes its name."""
-        from ..rom import gb_asm
 
         self._require_budget(agent)
         fn = self._function(function, project)
         proj = self._project(project) if project else self.store.one("SELECT * FROM projects WHERE id=?", fn["project_id"])
         if (proj["arch"] or "").lower() not in ASM_ARCHS:
-            raise NetworkError("documented assembly is for Game Boy projects for now")
+            raise NetworkError("documented assembly is for Game Boy and NES projects for now")
+        judge = judge_for(proj["arch"])
         if fn["status"] == "documented":
             raise NetworkError(f"{fn['name']} is documented already")
         if not self.asm_track(fn):
@@ -230,11 +258,11 @@ class AsmTrackMixin:
                 self._event(db, fn["project_id"], agent.id, "claim", fn["name"])
             else:
                 db.execute("UPDATE claims SET expires_at=? WHERE function_id=?", (now + self.claim_ttl, fn["id"]))
-        if not gb_asm.available():
-            raise NetworkError("RGBDS isn't installed: install it from Setup")
+        if not judge.available():
+            raise NetworkError(f"{ASSEMBLER.get(proj['arch'], 'RGBDS')} isn't installed: install it from Setup")
         try:
-            verdict = gb_asm.judge(self._routine(proj, fn), text)
-        except gb_asm.AsmError as e:
+            verdict = judge.judge(self._routine(proj, fn), text)
+        except judge.AsmError as e:
             raise NetworkError(str(e)) from None
         size = len(fn["target"] or b"")
         score = 0 if verdict.ok else (len(verdict.problems) if verdict.same == size else 1000 + size - verdict.same)

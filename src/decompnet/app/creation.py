@@ -366,6 +366,14 @@ class CreationMixin:
             log(f"{done} source file(s) recovered from the archive, {len(sources) - done} to reconstruct")
         return kept, sources
 
+    def _imported_already(self, slug: str, log) -> str:
+        """The same game imported again: the project it already is (a banked one imported before its C toolchain was
+        installed is repaired in place now that it is)."""
+        proj = self._project(slug)
+        if not (self.is_banked(proj) and self._reopen_banked(proj, log)):
+            log(f"already imported as {slug}")
+        return slug
+
     def import_rom(self, data: bytes | Path, *, toolchain: str | None = None, flags: list[str] | None = None,
                    confirmed: bool = False, name: str = "", log=print) -> str:
         """Import a game the user owns (ROM bytes, or a file such as a disc image): split it, store every function
@@ -389,8 +397,7 @@ class CreationMixin:
         if digest is not None:
             for p in self.store.all("SELECT slug, config FROM projects"):
                 if json.loads(p["config"]).get("rom", {}).get("sha1") == digest:
-                    log(f"already imported as {p['slug']}")
-                    return p["slug"]
+                    return self._imported_already(p["slug"], log)
         project_file = self._community_layout(data, name)
         if project_file is not None:  # a dtk-template or ds-decomp project, worked on like a fork
             compiler = toolchain if toolchain and toolchain.startswith(("GC/", "Wii/", "DS/")) else None
@@ -400,8 +407,7 @@ class CreationMixin:
         rom, info = picked.data, picked.info
         for p in self.store.all("SELECT slug, config FROM projects"):
             if json.loads(p["config"]).get("rom", {}).get("sha1") == info["sha1"]:
-                log(f"already imported as {p['slug']}")
-                return p["slug"]
+                return self._imported_already(p["slug"], log)
         base = _slugify(info["title"])
         slug, n = base, 2
         while self.store.one("SELECT 1 FROM projects WHERE slug=?", slug) or (self.workspace / slug).exists():

@@ -8,11 +8,11 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import chd, elfexe, gb, gba, n64, overlays, pe, ps2, psx
+from . import chd, elfexe, gb, gba, n64, nes, overlays, pe, ps2, psx
 from .n64 import RomError
 
 PLATFORMS = {"n64": "Nintendo 64", "psx": "PlayStation", "ps2": "PlayStation 2", "gba": "Game Boy Advance",
-             "gb": "Game Boy", "gbc": "Game Boy Color", "windows": "Windows", "linux": "Linux"}
+             "gb": "Game Boy", "gbc": "Game Boy Color", "nes": "Nintendo Entertainment System", "windows": "Windows", "linux": "Linux"}
 SMALL = 64 * 1024 * 1024  # ROMs and programs are read whole; disc images are read from disk
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -37,7 +37,7 @@ def _filename(name: str, fallback: str, *, keep_extension: bool = True) -> str:
 
 @dataclass
 class Picked:
-    platform: str  # n64 | psx | ps2 | gba | gb | gbc | windows | linux
+    platform: str  # n64 | psx | ps2 | gba | gb | gbc | nes | windows | linux
     data: bytes  # what we split: a z64 ROM, a PS-X EXE or a PS2 ELF
     filename: str  # name to store it under in the project folder
     info: dict
@@ -49,6 +49,8 @@ class Picked:
 def _program(data: bytes, name: str = "") -> Picked | None:
     if gba.is_gba(data):
         return Picked("gba", data, _filename(name, "rom.gba"), gba.read_info(data), False)
+    if nes.is_nes(data):
+        return Picked("nes", data, _filename(name, "rom.nes"), nes.read_info(data, name), False)
     if gb.is_gb(data):
         info = gb.read_info(data)
         ext = "gbc" if info["platform"] == "gbc" else "gb"
@@ -107,7 +109,7 @@ def identify(src: bytes | Path, name: str = "") -> Picked:
     if src[:4] == b"\x7fELF":
         raise RomError("this ELF program isn't for x86/x86-64 Linux or a console decomp.wtf can split from scratch yet")
     raise RomError("this isn't a ROM, disc or game program this app can read: pick an N64 ROM (.z64, .n64, .v64), "
-                   "a Game Boy or Game Boy Color ROM (.gb, .gbc), "
+                   "a Game Boy or Game Boy Color ROM (.gb, .gbc), an NES ROM (.nes), "
                    "a PlayStation 1 or 2 disc image (.bin, .iso, .chd) or its program file (e.g. SLUS_200.00)")
 
 

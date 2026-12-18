@@ -170,7 +170,7 @@ class Manager:
         if track == "asm":
             proj = self.net.project_row(slug)
             if (proj["arch"] or "") not in ASM_ARCHS or self.net.is_analysis(proj) or slug in self.net.links:
-                raise ValueError("The assembly track is for Game Boy projects on this computer.")
+                raise ValueError("The assembly track is for Game Boy and NES projects on this computer.")
             for k in ("focus", "claim_order", "max_insns"):  # C-track choices: they don't apply to routines
                 options.pop(k, None)
             options["track"] = "asm"
@@ -477,7 +477,8 @@ class Manager:
                 guides=", ".join(f'guide("{g}")' for g in guides),
             )
         if s.options.get("track") == "asm":
-            return tools.ASM_PROMPT.format(title=ov["title"], count=s.options.get("per_session", PER_SESSION))
+            return tools.ASM_PROMPT.format(title=ov["title"], count=s.options.get("per_session", PER_SESSION),
+                                           **tools.asm_words(ov.get("platform") or ""))
         platform = ov.get("platform") or ""
         language = ov.get("source_language") or "C"
         if platform in ("windows", "linux"):

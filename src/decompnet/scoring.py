@@ -33,6 +33,8 @@ _CS = {
     ("thumb", False): (capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB),
     # Sharp LR35902 (Game Boy): capstone has no back end for it, so rom/sm83.py decodes it, capstone-shaped
     ("sm83", False): ("sm83", 0),
+    # MOS 6502 (NES): rom/mos6502.py decodes it, so the sweep and the scoring read the same instruction forms
+    ("mos6502", False): ("mos6502", 0),
 }
 
 _REG = re.compile(
@@ -67,10 +69,10 @@ def disassemble(fn: FunctionObj) -> list[Insn]:
     if cached is not None:
         return cached
     arch, mode = _CS[(fn.arch, fn.big_endian)]
-    if arch == "sm83":
-        from .rom import sm83
+    if arch in ("sm83", "mos6502"):  # our own decoders, capstone-shaped
+        from .rom import mos6502, sm83
 
-        md = sm83.Decoder()
+        md = {"sm83": sm83, "mos6502": mos6502}[arch].Decoder()
     else:
         md = capstone.Cs(arch, mode)
     md.detail = True
