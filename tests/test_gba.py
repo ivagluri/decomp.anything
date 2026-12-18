@@ -111,12 +111,23 @@ def test_export_rebuilds_the_rom(gba):
                           text=True).returncode == 0
 
 
+def _host_rom() -> bytearray:
+    """A GBA image to append a crafted function to: the demo ROM when it is built, else a synthetic one (a branch
+    over the header, the header's 192 bytes and a `bx lr`), so these luvdis checks need no demo build."""
+    if ROM.exists():
+        return bytearray(ROM.read_bytes())
+    rom = bytearray(0x100)
+    rom[0:4] = (0xEA00002E).to_bytes(4, "little")  # b 0xC0: the entry point every cartridge has
+    rom[0xC0:0xC2] = bytes.fromhex("7047")  # bx lr
+    return rom
+
+
 def test_luvdis_survives_code_that_pops_more_than_it_pushed(tmp_path):
     """luvdis's stack model indexed outside its list after pops past the start (Spyro: Attack of the Rhynocs ended
     with "IndexError: list assignment index out of range"): such code is disassembled now."""
     from decompnet.rom import gba
 
-    rom = bytearray(ROM.read_bytes())
+    rom = _host_rom()
     at = gba.BASE + len(rom)
     rom += bytes.fromhex("ffbc ffbc ffbc 00b5 00bd 0000")  # pop {r0-r7} x3; push {lr}; pop {pc}
     (tmp_path / "rom.gba").write_bytes(rom)
@@ -132,7 +143,7 @@ def test_luvdis_survives_a_partial_bl(tmp_path):
     were already found; the crash came in the second pass, over code nothing calls."""
     from decompnet.rom import gba
 
-    rom = bytearray(ROM.read_bytes())
+    rom = _host_rom()
     at = gba.BASE + len(rom)
     rom += bytes.fromhex("a0f8")  # pbl: PC = LR + imm<<1, decoded as a Thumb20 (no `rd`)
     (tmp_path / "rom.gba").write_bytes(rom)
