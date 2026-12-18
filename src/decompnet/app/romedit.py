@@ -116,12 +116,12 @@ class RomEditMixin:
             return (f"(REA is not available: {e})\n" + "\n".join(rows[:60])) if rows else \
                 f"(REA is not available: {e}) decomp.wtf knows no symbol matching {query!r}."
 
-    def read_data(self, project: str | None, what: str, length: int = 64) -> str:
+    def read_data(self, project: str | None, what: str, length: int = 64, unit: str = "") -> str:
         proj = self._project(project)
         if self.is_analysis(proj):
             return self.analysis_read_data(proj["slug"], what, length)
         self._rom_only(project, "read_data")
-        syms = self.symbols(proj["id"])
+        syms = self.symbols(proj["id"], unit)
         m = ADDRESS.match(what.strip())
         c64 = self._c64_read_address(proj, syms, what) if proj["arch"] == "6510" else None  # $0801, 0x0801, 0801
         addr = c64 if c64 is not None else int(m.group(1), 16) if m else syms.resolve(what.strip())
@@ -130,7 +130,7 @@ class RomEditMixin:
         length = max(4, min(int(length), 512))
         if proj["arch"] == "6510":
             return self._c64_read(proj, syms, addr, length)
-        data = self.reader(proj)(addr, length)
+        data = self.reader(proj, unit)(addr, length)
         head = f"{syms.label(addr)} at 0x{addr:08X}"
         if data is None:
             sym = syms.by_addr.get(addr)
@@ -165,6 +165,8 @@ class RomEditMixin:
         proj = self.store.one("SELECT * FROM projects WHERE id=?", fn["project_id"])
         if not self.is_rom(proj):
             raise NetworkError("split_function is for ROM projects")
+        if self.cfg(proj).get("mapping"):
+            raise NetworkError("mapped function boundaries belong to the profile; v1 preserves existing targets")
         if self.cfg(proj).get("platform") in X86_PLATFORMS:
             raise NetworkError("split_function isn't needed for PC programs: function boundaries come from the "
                                "executable (.pdata or .eh_frame, its symbol table and call targets)")
@@ -421,6 +423,8 @@ class RomEditMixin:
         proj = self._project(project)
         if not self.is_rom(proj):
             return super().rename_symbol(agent, project, old, new, message)
+        if self.cfg(proj).get("mapping"):
+            raise NetworkError("mapping v1 keeps profile symbol names stable; aliases will be supported in a later version")
         link = self._link(project)
         if link is not None:
             text = link.call("/collab/rename", agent, old=old, new=new, message=message)

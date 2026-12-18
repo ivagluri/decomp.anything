@@ -20,11 +20,12 @@ import posixpath
 import re
 import shutil
 import tarfile
+import threading
 import time
 import zipfile
 from pathlib import Path
 
-from .. import rea, toolchains
+from .. import rea, seeds, toolchains
 from ..network import NetworkError
 from ..rom import buildinfo, debuginfo, detect, library, match, pe, split
 from ..rom.symbols import IDENT, Symbol, SymbolTable
@@ -463,6 +464,12 @@ class CreationMixin:
                       "confirmed_at": time.time()},
             "context": {"file": None},
         }
+        if picked.platform == "psx" and flags is None and picked.overlays:
+            # overlays default to -G0 (no gp-relative small data); resident code and each overlay can be tuned in Settings
+            cfg["compiler"]["units"] = {
+                f"ovl_{name}": {"flags": [f for f in default_flags if not f.startswith("-G")] + ["-G0"]}
+                for name, *_ in picked.overlays
+            }
         symbols = SymbolTable()
         for name, addr in res.named.items():
             symbols.add(Symbol(name, addr, 0, "func"), reindex=False)
@@ -506,6 +513,8 @@ class CreationMixin:
                                                   None, "basic types", now, ""))
             self._event(db, pid, None, "import", f"{len(res.functions)} functions from {info['title']}")
         log(f"ready: {len(res.functions)} functions to decompile")
+        if picked.platform == "psx" and self.auto_probe_compilers and seeds.available() and toolchains.installed(toolchain):
+            threading.Thread(target=self._automatic_compiler_probe, args=(slug,), daemon=True).start()
         if self.cfg(self._project(slug)).get("platform") in X86_PLATFORMS:
             try:
                 self.rea_inventory(slug, log=log)  # what the split cannot see: memory, strings, REA's extra procedures

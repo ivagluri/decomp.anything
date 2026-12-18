@@ -65,13 +65,13 @@ def compiler_settings(cfg: dict, unit: str | None = None) -> dict:
     return settings
 
 
-def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
+def compiler_config(root: Path, cfg: dict, unit: str | None = None) -> CompilerConfig:
     """Build the sandboxed compile command for a project.
 
     Either `cmd` (a full command with {src} {obj} {include} placeholders) or `toolchain` (a registry id,
     see toolchains.toml) plus optional `flags`. With a toolchain, `{tc}` expands to its install directory,
     which is mounted read-only into the sandbox together with any runtime it requires."""
-    c = cfg["compiler"]
+    c = compiler_settings(cfg, unit)
     ro_paths = [str((root / p).resolve()) for p in c.get("ro_paths", [])]
     runtime32 = None
     dirs: tuple[Path, ...] = ()
@@ -116,6 +116,19 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
             # Resolve only an alternatives link (it points into /etc, which the sandbox doesn't mount).
             # Other symlinks inside /usr are fine mounted, and clang-cl depends on being invoked by that name.
             cmd[0] = str(Path(found).resolve()) if link.startswith("/etc/") else found
+    if c.get("aspsx"):
+        from .psx_compile import validate_version
+
+        version = validate_version(c["aspsx"])
+        if "toolchain" not in c or toolchains.get(c["toolchain"]).platform != "PS1":
+            raise ProjectRejected("ASPSX emulation requires a pinned PS1 GCC toolchain")
+        driver = Path(__file__).with_name("psx_compile.py").resolve()
+        maspsx = toolchains.require("maspsx")
+        assembler = toolchains.require("binutils-mips")
+        ro_paths += [str(driver), str(maspsx), str(assembler)]
+        locate = (lambda p: wsl.path(p)) if linux else str
+        cmd = ["/usr/bin/python3", locate(driver), "--maspsx", locate(maspsx / "maspsx.py"),
+               "--assembler", locate(assembler / "mips-ps2-decompals-as"), "--aspsx-version", version, "--", *cmd]
     return CompilerConfig(
         cmd=cmd,
         timeout=float(c.get("timeout", 15)),
@@ -143,7 +156,7 @@ def build_target(root: Path, cfg: dict, log=print) -> None:
     sources = t["build_from"] if isinstance(t["build_from"], list) else [t["build_from"]]
     outputs = target_objects(root, cfg)
     for src, out in zip(sources, outputs, strict=False):
-        cc = compiler_config(root, cfg)
+        cc = compiler_config(root, cfg, Path(src).stem)
         src_path = root / src
         cc.include_dirs = (*cc.include_dirs, str(src_path.parent))
         log(f"building {out.relative_to(root)} from {src} with {cfg['compiler'].get('toolchain', 'cmd')}")

@@ -264,12 +264,17 @@ def _project_info(net: RomNetwork, slug: str) -> str:
                 "(guide c64). There is no C to match.")
     pct = 100 * ov["matched_bytes"] / (ov["bytes"] or 1)
     source = (ov.get("source_language") or "C") + (f" ({ov['source_ext']})" if ov.get("source_ext") else "")
-    return (f"{ov['title']} ({ov['rom']['game_code']}, {ov['rom']['region']})\n"
+    text = (f"{ov['title']} ({ov['rom']['game_code']}, {ov['rom']['region']})\n"
             f"compiler: {ov['compiler']['name']} {' '.join(ov['compiler']['flags'])}\n"
             f"source: {source}\n"
             f"progress: {ov['matched']}/{ov['functions']} functions matched ({pct:.1f}% of code), "
             f"{ov['attempts']} compiles so far, context.h v{ov['context_version']}\n"
             f"Next: claim_function(). Guides: guide().")
+    if ov.get("mapping"):
+        text += ("\nMapped banks: use full region__function names, get_context(function=...) and "
+                 "edit_context(function=...) for that function's header, and read_data(unit=...) for its memory view. "
+                 "Symbol names and boundaries belong to the profile; v1 does not support rename_symbol or split_function.")
+    return text
 
 
 # name -> handler(net, agent, slug, **args); every handler returns text for the model
@@ -360,6 +365,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "record_assistance": lambda net, agent, slug, function, summary, fallback_reason="":
         net.record_assistance(agent, slug, function, summary, fallback_reason),
     "project_info": lambda net, agent, slug: project_info(net, slug),
+    "probe_compiler": lambda net, agent, slug, unit="", expanded=False: json.dumps(
+        net.probe_compiler(slug, unit or None, bool(expanded), log=lambda _: None), indent=2),
     "claim_function": lambda net, agent, slug, function="", strategy="", count=1, track="":
         _claim(net, agent, slug, function, strategy, count, track),
     "get_function": lambda net, agent, slug, function: net.get_function(function, slug, agent),
@@ -386,8 +393,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "retire_function": lambda net, agent, slug, function, reason: net.retire_function(agent, slug, function, reason),
     "inspect_binary": lambda net, agent, slug, function, what="": net.inspect_binary(slug, function, what),
     "search_binary": lambda net, agent, slug, query: net.search_binary(slug, query),
-    "read_data": lambda net, agent, slug, what, length=64: (net.forks.read_data(agent, slug, what, length)
-                                                            if net.fork_slug(slug) else net.read_data(slug, what, length)),
+    "read_data": lambda net, agent, slug, what, length=64, unit="": (net.forks.read_data(agent, slug, what, length)
+                                                            if net.fork_slug(slug) else net.read_data(slug, what, length, unit)),
     "list_functions": lambda net, agent, slug, status="open", limit=40: net.list_functions(slug, status, limit),
     "search_facts": lambda net, agent, slug, query, limit=40: net.search_facts(slug, query, limit),
     "type_hint": lambda net, agent, slug, function: _type_hint(net, slug, function),
@@ -414,8 +421,9 @@ HANDLERS: dict[str, Callable[..., str]] = {
 }
 
 ROM_ONLY = {"get_context", "edit_context", "rename_symbol", "split_function", "merge_function", "create_function",
-            "delete_function", "retire_function", "import_debug_info", "export_debug_info", "compare_version", "write_source", "rea_tool",
-            "inspect_binary", "search_binary", "type_hint", "adopt_rea_names", "why_mismatch"}
+            "delete_function", "retire_function", "import_debug_info", "export_debug_info", "compare_version",
+            "write_source", "rea_tool", "inspect_binary", "search_binary", "type_hint", "adopt_rea_names", "why_mismatch",
+            "probe_compiler"}
 FORK_ONLY = {"edit_file", "file_status", "split_file"}
 ANALYSIS_ONLY = {"complete_function", "read_artifact_entry"}
 ANALYSIS_TOOLS = {"project_info", "claim_function", "get_function", "release_function", "complete_function",
@@ -561,6 +569,13 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]])
     async def project_info(ctx: Context) -> str:
         """Which game you're working on, its compiler, and progress so far."""
         return await run(ctx, "project_info")
+
+    @mcp.tool(meta=ALWAYS_LOAD)
+    async def probe_compiler(ctx: Context, unit: str = "", expanded: bool = False) -> str:
+        """Compare installed PS1 compiler settings on small C drafts in one unit. Returns ranked hypotheses,
+        exact linked match counts and confidence; does not change compiler settings or record matches.
+        Empty unit selects resident code. The expanded search uses more samples and a larger compile budget."""
+        return await run(ctx, "probe_compiler", unit=unit, expanded=expanded)
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def discover_assistance(ctx: Context, query: str = "", function: str = "", connect: bool = False,
@@ -759,7 +774,7 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]])
         return await run(ctx, "search_binary", query=query)
 
     @mcp.tool(meta=ALWAYS_LOAD)
-    async def read_data(ctx: Context, what: str, length: int = 64) -> str:
+    async def read_data(ctx: Context, what: str, length: int = 64, unit: str = "") -> str:
         """Hex dump of the original's data: an address or symbol (ROM projects), a data symbol such as
         lbl_1_data_10 (forks); text, pointers and floats decoded."""
         return await run(ctx, "read_data", what=what, length=length)

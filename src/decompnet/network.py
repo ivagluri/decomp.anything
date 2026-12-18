@@ -20,7 +20,7 @@ from pathlib import Path
 from . import policy, scoring, toolchains
 from .compiler import compile_source, header_asm_problems
 from .elfobj import FunctionObj, Reloc, extract_function
-from .project import compiler_config
+from .project import compiler_config, compiler_settings
 from .store import Store
 
 CLAIM_TTL = 30 * 60
@@ -209,7 +209,7 @@ class Network:
         row = self.store.one("SELECT name FROM agents WHERE id=?", agent_id) if agent_id else None
         return row["name"] if row else "?"
 
-    def _compile_command(self, proj) -> str:
+    def _compile_command(self, proj, unit: str | None = None) -> str:
         """What a compile of this project actually runs: the resolved command, toolchain path and all.
 
         A recorded attempt only answers a later submission of the same bytes while this still matches, because the
@@ -218,10 +218,10 @@ class Network:
         same way. Empty when no compiler can be resolved, which also means nothing is answered from the record:
         the attempt path below then returns its own "no compiler" error instead of a stale verdict. A miss is not
         remembered, so installing the toolchain a moment later is picked up without a restart."""
-        memo = (proj["id"], proj["config"] or "")
+        memo = (proj["id"], proj["config"] or "", unit)
         if memo not in self._compiler_keys:
             try:
-                key = " ".join(compiler_config(Path(proj["root"]), json.loads(memo[1])).cmd)
+                key = " ".join(compiler_config(Path(proj["root"]), json.loads(memo[1]), unit).cmd)
             except (toolchains.ToolchainError, KeyError, ValueError):
                 return ""
             if len(self._compiler_keys) > 32:      # a room holds a handful of projects; this is a guard, not a cache
@@ -248,6 +248,15 @@ class Network:
     def _compile(self, proj, header: str, source: str):
         root = Path(proj["root"])
         return compile_source(compiler_config(root, json.loads(proj["config"])), header, source)
+
+    def _compile_function(self, proj, fn, header: str, source: str):
+        """Compile with the settings of the function's source unit (the project's own, or that unit's override)."""
+        cfg = json.loads(proj["config"] or "{}")
+        if not cfg.get("compiler"):  # nothing to resolve: the project compiles by its own means
+            return self._compile(proj, header, source)
+        selected = compiler_settings(cfg, fn["unit"])
+        effective = dict(proj) | {"config": json.dumps(cfg | {"compiler": selected})}
+        return self._compile(effective, header, source)
 
     def _evaluate(self, fn, proj, obj: bytes, symbols=None) -> tuple[FunctionObj | None, bool | None, list[str]]:
         """(candidate, verdict, problems) for a compiled object. verdict None means: decide by comparing
@@ -388,6 +397,12 @@ class Network:
         lines = [f"## {header}: {proj['slug']}/{fn['name']}",
                  f"size {fn['size']} bytes, {fn['n_insns']} instructions, arch {proj['arch']}, "
                  f"context.h v{ctx['version']} ({len(ctx['header'].splitlines())} lines)"]
+        cfg = json.loads(proj["config"] or "{}")
+        if cfg.get("compiler"):
+            compiler = compiler_settings(cfg, fn["unit"])
+            lines.append(f"compiler {compiler.get('toolchain', 'project command')}, flags: {' '.join(compiler.get('flags', []))}")
+            if compiler.get("aspsx"):
+                lines.append(f"assembler: maspsx emulating ASPSX {compiler['aspsx']}")
         if claim:
             who = "you" if agent and claim["agent_id"] == agent.id else self._agent_name(claim["agent_id"])
             lines.append(f"claimed by {who}, lease expires in {int(claim['expires_at'] - time.time()) // 60} min "
@@ -480,7 +495,7 @@ class Network:
         # and the agent gets told which attempt it was rather than being shown the same diff again. A split, merge
         # or rename rewrites what the function is compared against without touching either of those, so the score
         # only still answers while it is newer than the last change to the boundary.
-        command = self._compile_command(proj)
+        command = self._compile_command(proj, fn["unit"])
         repeat = self._repeat_attempt(fn["id"], source, command)
         if (repeat is not None and not scratch and repeat["context_version"] == ctx["version"]
                 and repeat["created_at"] >= (fn["changed_at"] or 0)
@@ -498,7 +513,7 @@ class Network:
                      "type, a cast, a struct field, a flag — or `release_function` so another agent can try a "
                      "different approach.")
             return {"text": text + self.stall_note(fn["id"], agent.id), "score": repeat["score"], "matched": False}
-        result = self._compile(proj, ctx["header"], source)
+        result = self._compile_function(proj, fn, ctx["header"], source)
 
         if result.obj is None:  # a compile that produced no object: the log says why
             self._record(fn, agent, None, source, ctx["version"])
@@ -841,8 +856,8 @@ class Network:
             "SELECT * FROM functions WHERE project_id=? AND status='matched'", proj["id"])
 
         def check(fn) -> tuple[str, str] | None:
-            res = self._compile(proj, (header_for(fn) if header_for else header) or "",
-                                (sources or {}).get(fn["id"], fn["matched_source"]) or "")
+            res = self._compile_function(proj, fn, (header_for(fn) if header_for else header) or "",
+                                         (sources or {}).get(fn["id"], fn["matched_source"]) or "")
             if res.obj is None:  # no object: it stopped compiling
                 return fn["name"], "no longer compiles: " + res.log.strip().splitlines()[0][:200] if res.log.strip() else "compile failed"
             cand, verdict, _ = self._evaluate(fn, proj, res.obj, symbols=symbols)

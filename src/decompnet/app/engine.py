@@ -36,6 +36,7 @@ from pathlib import Path
 from .. import rea, seeds, similarity
 from ..elfobj import FunctionObj
 from ..network import Agent, Network, NetworkError, _hash_token
+from ..project import compiler_settings
 from ..rom import match, split
 from ..rom.symbols import ADDRESS, AUTO_TOKEN, Symbol, SymbolTable
 from .asmtrack import AsmTrackMixin
@@ -104,16 +105,18 @@ class RomNetwork(
     ViewsMixin,
     Network,
 ):
+    auto_probe_compilers = True
+
     def __init__(self, db_path: str | Path, workspace: Path, claim_ttl: int = 30 * 60, agent_secret: str | None = None):
         super().__init__(db_path, claim_ttl=claim_ttl)
         self.workspace = Path(workspace)
         # Stable for the install (CLI: .decomp/agent.secret): a helper's MCP bridge must keep working when the
         # app restarts. Tests and tools without a secret get a per-process one.
         self._agent_secret = agent_secret or secrets.token_urlsafe(32)
-        self._syms: dict[int, SymbolTable] = {}
+        self._syms: dict[int | tuple, SymbolTable] = {}
         self._sym_override: dict[int, SymbolTable] = {}
         self._roms: dict[int, tuple[bytes, list[split.Segment]]] = {}
-        self._xrefs: dict[int, dict] = {}
+        self._xrefs: dict[int | tuple, dict] = {}
         self._binary_tier_seen: set[int] = set()  # analysis projects whose Sources tier was worked out in this process
         # analysis project + work item -> rendered batch_decompile prefill, so viewing a survey or task again
         # doesn't decompile the same functions again in this process
@@ -124,6 +127,7 @@ class RomNetwork(
         self._analysis_prefill_lock = threading.Lock()
         self._seed_locks: dict[int, threading.Lock] = {}
         self._seed_locks_lock = threading.Lock()
+        self._probe_lock = threading.Lock()
         self._last_expire_time: float = 0.0
         # ponytail: one archive extraction/import at a time. It is user-triggered and rare; this closes the
         # same-entry race between two tabs without a per-entry lock map.
@@ -132,6 +136,9 @@ class RomNetwork(
         from .sms_projects import SMSProjects
 
         self.sms = SMSProjects(self)  # Master System / Game Gear cartridge profiles and their source gate
+        from .mapping import MappingEngine
+
+        self.mapping = MappingEngine(self)  # PS1 mapping profiles: regions and overlays, rescanned additively
         self.tracks: dict[int, str] = {}  # agent id -> the track a helper was started on ("asm": app/asmtrack.py)
         self.rooms: dict = {}  # slug -> collab.Room, for projects this computer shares
         self._remote_ids: dict[str, int] = {}
@@ -189,9 +196,24 @@ class RomNetwork(
                 "the shared context: use read_file, search_code and edit_file"
             )
 
-    def symbols(self, project_id: int) -> SymbolTable:
+    def symbols(self, project_id: int, unit: str = "") -> SymbolTable:
+        from .mapping import scope
+
         if project_id in self._sym_override:
             return self._sym_override[project_id]
+        if project_id in self._syms:  # legacy projects keep their inexpensive shared-symbol cache
+            return self._syms[project_id]
+        proj = self.store.one("SELECT config FROM projects WHERE id=?", project_id)
+        cfg = self.cfg(proj)
+        units = scope(cfg, unit)
+        if units is not None:
+            key = (project_id, tuple(sorted(units)))
+            if key not in self._syms:
+                owners = cfg["mapping"]["symbol_units"]
+                rows = self.store.all("SELECT name,address,size,kind FROM symbols WHERE project_id=?", project_id)
+                self._syms[key] = SymbolTable([Symbol(r["name"], r["address"], r["size"], r["kind"])
+                                               for r in rows if owners.get(r["name"]) in units])
+            return self._syms[key]
         if project_id not in self._syms:
             rows = self.store.all("SELECT name, address, size, kind FROM symbols WHERE project_id=?", project_id)
             self._syms[project_id] = SymbolTable([Symbol(r["name"], r["address"], r["size"], r["kind"]) for r in rows])
@@ -205,11 +227,16 @@ class RomNetwork(
             self._roms[proj["id"]] = (rom, segs)
         return self._roms[proj["id"]]
 
-    def reader(self, proj):
+    def reader(self, proj, unit: str = ""):
+        from .mapping import scope
+
+        units = scope(self.cfg(proj), unit)
         rom, segs = self._rom(proj)
 
         def read(addr: int, n: int) -> bytes | None:
             for seg in segs:
+                if units is not None and seg.name not in units:
+                    continue
                 if seg.contains(addr, n):
                     at = seg.rom_start + addr - seg.vram
                     return rom[at : at + n]
@@ -225,9 +252,12 @@ class RomNetwork(
         m = ADDRESS.match(name.strip()) if name else None
         if m:
             proj = self._project(project)
-            row = self.store.one("SELECT * FROM functions WHERE project_id=? AND vram=?", proj["id"], int(m.group(1), 16))
-            if row is not None:
-                return row
+            rows = self.store.all("SELECT * FROM functions WHERE project_id=? AND vram=?", proj["id"], int(m.group(1), 16))
+            if len(rows) > 1:
+                raise NetworkError("this address belongs to several overlays; use the full function name: "
+                                   + ", ".join(r["name"] for r in rows))
+            if rows:
+                return rows[0]
         try:
             return super()._function(name, project)
         except NetworkError as e:
@@ -367,14 +397,14 @@ class RomNetwork(
             return match_x86.target_obj(self._x86_target(fn, proj), self.symbols(proj["id"]))
         if self.cfg(proj).get("platform") == "gba":
             return FunctionObj(fn["name"], "thumb", False, fn["target"], [])
-        return match.canonical_target(self._rom_target(fn), self.symbols(proj["id"]))
+        return match.canonical_target(self._rom_target(fn), self.symbols(proj["id"], fn["unit"]))
 
     def _evaluate(self, fn, proj, obj: bytes, symbols=None):
         if not self.is_rom(proj):
             return super()._evaluate(fn, proj, obj, symbols=symbols)
         if self.is_banked(proj):  # compiled in absolute mode: the bytes compare directly, nothing to link
             return self._banked_evaluate(fn, obj)
-        syms = symbols if symbols is not None else self.symbols(proj["id"])
+        syms = symbols if symbols is not None else self.symbols(proj["id"], fn["unit"])
         if self.cfg(proj).get("platform") in X86_PLATFORMS:
             from ..rom import match_x86
 
@@ -383,9 +413,10 @@ class RomNetwork(
         if self.cfg(proj).get("platform") == "gba":
             from ..rom import match_arm
 
-            res = match_arm.link(obj, fn["name"], match_arm.ArmTarget(fn["name"], fn["vram"], fn["target"]), syms, self.reader(proj))
+            target = match_arm.ArmTarget(fn["name"], fn["vram"], fn["target"])
+            res = match_arm.link(obj, fn["name"], target, syms, self.reader(proj, fn["unit"]))
             return res.candidate, res.exact if res.candidate is not None else None, res.problems
-        res = match.link(obj, fn["name"], self._rom_target(fn), syms, self.reader(proj))
+        res = match.link(obj, fn["name"], self._rom_target(fn), syms, self.reader(proj, fn["unit"]))
         return res.candidate, res.exact if res.candidate is not None else None, res.problems
 
     def _twin_lines(self, proj, fn) -> list[str]:
@@ -405,9 +436,9 @@ class RomNetwork(
             out += ["Its C with this function's names (try it first):", "```c", source.strip(), "```"]
         return out
 
-    def rename_tokens(self, proj, text: str) -> str:
+    def rename_tokens(self, proj, text: str, unit: str = "") -> str:
         """Show automatic names under their current names (func_80001234 -> deflate)."""
-        syms = self.symbols(proj["id"])
+        syms = self.symbols(proj["id"], unit)
         return AUTO_TOKEN.sub(lambda m: syms.label(int(m.group(0)[-8:], 16)), text)
 
     def _asm_text(self, fn, proj) -> str:
@@ -417,7 +448,7 @@ class RomNetwork(
             return self.rename_tokens(proj, self._banked_asm_text(fn, proj))
         if proj["arch"] == "6510":  # its chip registers and its own routines by name
             return self.rename_tokens(proj, self._c64_listing(fn["asm"] or "", proj))
-        return self.rename_tokens(proj, fn["asm"])
+        return self.rename_tokens(proj, fn["asm"], fn["unit"])
 
     @staticmethod
     def _asm_source(fn: split.RomFunction) -> str:
@@ -468,7 +499,7 @@ class RomNetwork(
             return self._rea_seed(fn, proj)
         if fn["seed"] is not None or not seeds.available():
             return fn["seed"]
-        tc = self.cfg(proj)["compiler"]["toolchain"]
+        tc = compiler_settings(self.cfg(proj), fn["unit"])["toolchain"]
         asm = self._asm_text(fn, proj)
         data_asm = None
         if "jtbl_" in fn["asm"]:
@@ -482,8 +513,8 @@ class RomNetwork(
 
     def _jtbl_asm(self, proj, fn) -> list[str]:
         out = [".section .rodata"]
-        read = self.reader(proj)
-        syms = self.symbols(proj["id"])
+        read = self.reader(proj, fn["unit"])
+        syms = self.symbols(proj["id"], fn["unit"])
         for m in sorted(set(re.findall(r"jtbl_([0-9A-F]{8})", fn["asm"]))):
             addr = int(m, 16)
             sym = syms.by_addr.get(addr)
@@ -522,11 +553,17 @@ class RomNetwork(
             )
         return text
 
-    def xrefs(self, proj) -> dict:
+    def xrefs(self, proj, unit: str = "") -> dict:
         """calls / called_by / uses / used_by, all keyed by address."""
-        if proj["id"] in self._xrefs:
-            return self._xrefs[proj["id"]]
-        funcs = self.store.all("SELECT name, vram, size, relocs FROM functions WHERE project_id=?", proj["id"])
+        from .mapping import scope
+
+        units = scope(self.cfg(proj), unit)
+        key = (proj["id"], tuple(sorted(units))) if units is not None else proj["id"]
+        if key in self._xrefs:
+            return self._xrefs[key]
+        funcs = self.store.all("SELECT name, vram, size, relocs, unit FROM functions WHERE project_id=?", proj["id"])
+        if units is not None:
+            funcs = [f for f in funcs if f["unit"] in units]
         starts = {f["vram"] for f in funcs}
         calls, called_by, uses, used_by = {}, {}, {}, {}
         # Calls to something not known as a function are not data: R_MIPS_26, or 10, a Thumb call (GBA). On x86
@@ -543,14 +580,14 @@ class RomNetwork(
                 elif rtype not in not_data:
                     uses.setdefault(f["vram"], set()).add(addr)
                     used_by.setdefault(addr, set()).add(f["vram"])
-        self._xrefs[proj["id"]] = {"calls": calls, "called_by": called_by, "uses": uses, "used_by": used_by}
-        return self._xrefs[proj["id"]]
+        self._xrefs[key] = {"calls": calls, "called_by": called_by, "uses": uses, "used_by": used_by}
+        return self._xrefs[key]
 
     def _extra_brief(self, fn, proj) -> list[str]:
         if not self.is_rom(proj):
             return []
-        syms = self.symbols(proj["id"])
-        x = self.xrefs(proj)
+        syms = self.symbols(proj["id"], fn["unit"])
+        x = self.xrefs(proj, fn["unit"])
         lines = [""]
         if facts := self.intake_line(proj["slug"]):
             lines += [facts, ""]
@@ -695,6 +732,8 @@ class RomNetwork(
         from ..rom.export_gba import export_gba
 
         proj = self._project(slug)
+        if self.cfg(proj).get("mapping"):
+            raise NetworkError("mapping v1 verifies individual functions; complete-disc export is not supported yet")
         if self.cfg(proj).get("platform") in X86_PLATFORMS:
             from ..rom.export_pc import export_pc
 

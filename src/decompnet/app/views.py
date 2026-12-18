@@ -15,11 +15,13 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import time
 from pathlib import Path
 
 from .. import hostenv, scoring, toolchains, tracefile
 from ..network import NetworkError
+from ..project import compiler_settings
 from ..rom import buildinfo, detect, pe, sms_profile
 from .asmtrack import ASM_ARCHS
 from .platform import (
@@ -280,11 +282,15 @@ class ViewsMixin:
             compiler = {"toolchain": "py65", "name": "py65 (6510 assembly)", "flags": list(cfg["compiler"].get("flags") or []),
                         "installed": c64_asm.available(), "proprietary": False, "supported": True, "system": False,
                         "wsl": False, "container": False, "command": "", "download": "", "why": None,
-                        "unit_names": unit_names}
+                        "unit_names": unit_names, "units": {}, "aspsx": "", "probe": None}
             language, ext = "6510 assembly", ".asm"
         else:
             tc = toolchains.get(cfg["compiler"]["toolchain"])
             compiler = {"toolchain": tc.id, "name": SHORT_NAMES.get(tc.id, tc.name), "flags": cfg["compiler"]["flags"],
+                        "aspsx": cfg["compiler"].get("aspsx", ""), "probe": cfg.get("compiler_probe"),
+                        "units": cfg["compiler"].get("units", {}),
+                        "unit_names": [r["unit"] for r in self.store.all(
+                            "SELECT DISTINCT unit FROM functions WHERE project_id=? ORDER BY unit", proj["id"])],
                         "installed": toolchains.installed(tc.id) is not None, "proprietary": tc.proprietary,
                         "supported": tc.supported, "system": tc.system, "wsl": tc.via_wsl, "container": tc.via_container,
                         "command": tc.cmd[0] if tc.cmd else "",
@@ -318,7 +324,9 @@ class ViewsMixin:
                                "reconstructed": agg["reconstructed"] or 0,
                                "pending": max(0, (agg["total"] or 0) - (agg["matched"] or 0)
                                               - (agg["reconstructed"] or 0))},
-            "exportable": cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", "gb", "gbc", "nes", "sms", "gg", *X86_PLATFORMS),
+            "exportable": not cfg.get("mapping")
+            and cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", "gb", "gbc", "nes", "sms", "gg", *X86_PLATFORMS),
+            "mapping": {"version": 1, "regions": list(cfg["mapping"]["regions"])} if cfg.get("mapping") else None,
             "debug": cfg.get("debug"),
             "binary": cfg.get("rom", {}).get("program") if cfg.get("platform") in X86_PLATFORMS else None,
             # what REA added to this project (an import or Re-check): the memory map, and what it reported
@@ -552,7 +560,7 @@ class ViewsMixin:
             with self._diffs_lock:
                 self._diffs[key] = out
             return out | {"kind": "documented" if fn["status"] == "documented" else kind}
-        result = self._compile(proj, ctx["header"], source)
+        result = self._compile_function(proj, fn, ctx["header"], source)
         if not result.ok:
             out = {"rows": None, "error": result.log.strip()[-3000:] or "it didn't compile", "source": source}
         else:
@@ -603,8 +611,8 @@ class ViewsMixin:
                                 "ORDER BY id DESC LIMIT 1", fn["id"])
         notes = self.store.all("SELECT n.text, n.created_at, a.name AS agent FROM notes n LEFT JOIN agents a "
                                "ON a.id=n.agent_id WHERE n.function_id=? ORDER BY n.id DESC LIMIT 10", fn["id"])
-        x = self.xrefs(proj)
-        syms = self.symbols(proj["id"])
+        x = self.xrefs(proj, fn["unit"])
+        syms = self.symbols(proj["id"], fn["unit"])
         track = self._on_track(proj, fn)
         draft = None
         if track and not (fn["matched_source"] or fn["best_source"] or latest):
@@ -759,7 +767,8 @@ class ViewsMixin:
                 "kept": len(kept), "broke": len(broke), "failed": len(failed), "sampled": step > 1,
                 "broke_names": broke[:8], "failed_names": failed[:5]}
 
-    def set_compiler(self, slug: str, toolchain: str, flags: list[str] | None = None) -> None:
+    def set_compiler(self, slug: str, toolchain: str, flags: list[str] | None = None,
+                     aspsx: str | None = None) -> None:
         proj = self._project(slug)
         if self.is_analysis(proj):
             raise NetworkError("an analysis project doesn't compile: its agents read the target with REA")
@@ -768,10 +777,109 @@ class ViewsMixin:
         cfg = self.cfg(proj)
         toolchain = arch_toolchain(toolchain, cfg.get("arch") or "")
         tc = toolchains.get(toolchain)
-        if not flags and cfg.get("platform") == "linux":
+        if flags is None and cfg.get("platform") == "linux":
             flags = _linux_flags(tc.flags, cfg.get("rom", {}).get("pie", False))
-        cfg["compiler"] = {"toolchain": tc.id, "flags": flags or tc.flags, "timeout": 20}
+        if tc.id != cfg["compiler"].get("toolchain"):
+            cfg["compiler"].pop("cmd", None)
+        cfg["compiler"] = {"timeout": 20} | cfg["compiler"] | {"toolchain": tc.id, "flags": tc.flags if flags is None else flags}
+        if aspsx is not None:
+            self._check_aspsx(tc.id, aspsx)
+            cfg["compiler"]["aspsx"] = aspsx
+        self._save_compiler(proj, cfg)
+
+    def _automatic_compiler_probe(self, slug: str) -> None:
+        try:
+            self.probe_compiler(slug, log=lambda _: None)
+        except Exception:
+            logging.getLogger(__name__).debug("automatic PS1 compiler probe unavailable", exc_info=True)
+
+    def probe_compiler(self, slug: str, unit: str | None = None, expanded: bool = False, log=print) -> dict:
+        from ..rom import psx_probe
+
+        if self.fork_slug(slug):
+            raise NetworkError("a fork uses its own build configuration")
+        proj = self._project(slug)
+        cfg = self.cfg(proj)
+        if cfg.get("platform") != "psx":
+            raise NetworkError("compiler configuration probes currently support PS1 projects")
+        if unit is not None and not self.store.one("SELECT 1 FROM functions WHERE project_id=? AND unit=?", proj["id"], unit):
+            raise NetworkError(f"unknown source unit {unit!r}")
+        if not self._probe_lock.acquire(blocking=False):
+            raise NetworkError("another compiler probe is running; wait for its result")
+        try:
+            report = psx_probe.run(self, proj, unit, expanded, log)
+
+            def save(current):
+                report["stale"] = current["compiler"] != cfg["compiler"]
+                current["compiler_probe"] = report
+
+            self._update_cfg(slug, save)
+            return report
+        finally:
+            self._probe_lock.release()
+
+    def set_unit_compiler(self, slug: str, unit: str, toolchain: str | None = None,
+                          flags: list[str] | None = None, aspsx: str | None = None) -> None:
+        """Set a source unit's compiler, or remove its override when no settings are supplied."""
+        if self.fork_slug(slug):
+            raise NetworkError("a fork builds with the project's own compilers and flags")
+        proj = self._project(slug)
+        if self.is_analysis(proj):
+            raise NetworkError("an analysis project doesn't compile: its agents read the target with REA")
+        if not self.store.one("SELECT 1 FROM functions WHERE project_id=? AND unit=?", proj["id"], unit):
+            raise NetworkError(f"unknown source unit {unit!r}")
+        if flags is not None and (not isinstance(flags, list) or any(not isinstance(f, str) for f in flags)):
+            raise NetworkError("flags must be a list of strings")
+        cfg = self.cfg(proj)
+        units = cfg["compiler"].setdefault("units", {})
+        profile: dict = dict(units.get(unit, {})) if toolchain is not None or flags is not None or aspsx is not None else {}
+        if toolchain is not None:
+            profile["toolchain"] = toolchains.get(arch_toolchain(toolchain, cfg.get("arch") or "")).id
+        if flags is not None:
+            profile["flags"] = flags
+        if aspsx is not None:
+            self._check_aspsx(profile.get("toolchain") or cfg["compiler"]["toolchain"], aspsx)
+            profile["aspsx"] = aspsx
+        if profile:
+            units[unit] = profile
+        else:
+            units.pop(unit, None)
+        self._save_compiler(proj, cfg, unit)
+
+    @staticmethod
+    def _check_aspsx(toolchain: str, aspsx: str) -> None:
+        from ..psx_compile import validate_version
+
+        if aspsx:
+            try:
+                validate_version(aspsx)
+            except ValueError as e:
+                raise NetworkError(str(e)) from None
+            if toolchains.get(toolchain).platform != "PS1":
+                raise NetworkError("ASPSX emulation requires a PS1 compiler")
+            toolchains.require("maspsx")
+            toolchains.require("binutils-mips")
+
+    def _save_compiler(self, proj, cfg: dict, unit: str | None = None) -> None:
+        """Store new compiler settings once the functions they apply to still match under them."""
+        for name in [None, *cfg["compiler"].get("units", {})]:
+            settings = compiler_settings(cfg, name)
+            self._check_aspsx(settings["toolchain"], settings.get("aspsx", ""))
+        if cfg.get("compiler_probe"):
+            cfg["compiler_probe"]["stale"] = True
+        proposed = dict(proj) | {"config": json.dumps(cfg)}
+        affected = self.store.all("SELECT * FROM functions WHERE project_id=? AND status='matched'", proj["id"])
+        if unit is not None:
+            affected = [fn for fn in affected if fn["unit"] == unit]
+        broken = self.regression_test(proposed, None, only=affected,
+                                      header_for=lambda fn: self._must_context(proj["id"], fn["unit"])["header"])
+        if broken:
+            raise NetworkError("compiler settings would break existing matches: "
+                               + "; ".join(f"{n}: {why}" for n, why in broken[:5]))
         with self.store.tx() as db:
+            if db.execute("SELECT config FROM projects WHERE id=?", (proj["id"],)).fetchone()["config"] != proj["config"]:
+                raise NetworkError("compiler settings changed while checking matches; retry")
             db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
-            db.execute("UPDATE functions SET seed=NULL WHERE project_id=? AND status='open'", (proj["id"],))
-            self._event(db, proj["id"], None, "compiler", f"{tc.name} {' '.join(cfg['compiler']['flags'])}")
+            db.execute("UPDATE functions SET seed=NULL, best_score=NULL WHERE project_id=? AND status='open' "
+                       "AND (? IS NULL OR unit=?)", (proj["id"], unit, unit))
+            self._event(db, proj["id"], None, "compiler", f"updated compiler settings for {unit or 'project default'}")

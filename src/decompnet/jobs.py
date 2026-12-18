@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import coffobj, elfobj, scoring
 from .network import Agent, Network, NetworkError
+from .project import compiler_settings
 
 MAX_INCLUDE_BYTES = 256 * 1024
 
@@ -32,7 +33,7 @@ def next_job(net: Network, agent: Agent) -> dict | None:
     if not rows:
         return None
     fn = random.choice(rows[:4])  # spread workers over the closest few
-    cfg = json.loads(fn["config"])["compiler"]
+    cfg = compiler_settings(json.loads(fn["config"]), fn["unit"])
     includes, total = {}, 0
     for d in cfg.get("include_dirs", []):
         base = (Path(fn["root"]) / d).resolve()
@@ -44,7 +45,7 @@ def next_job(net: Network, agent: Agent) -> dict | None:
                 includes[str(f.relative_to(base))] = f.read_text(errors="replace", encoding="utf-8")
     return {
         "project": fn["slug"], "function": fn["name"], "unit": fn["unit"] or None,
-        "toolchain": cfg["toolchain"], "flags": cfg.get("flags"), "cmd": cfg.get("cmd"),
+        "toolchain": cfg["toolchain"], "flags": cfg.get("flags"), "cmd": cfg.get("cmd"), "aspsx": cfg.get("aspsx"),
         "context": net._must_context(fn["project_id"], fn["unit"])["header"],
         "include_files": includes,
         "source": fn["best_source"], "best_score": fn["best_score"], "max_score": fn["n_insns"] * 100,
@@ -65,7 +66,7 @@ def submit(net: Network, agent: Agent, project: str, function: str, source: str)
         return {"accepted": False, "reason": "an agent is working on it right now"}
     proj = net.store.must_one("SELECT * FROM projects WHERE id=?", fn["project_id"])
     ctx = net._must_context(proj["id"], fn["unit"])
-    res = net._compile(proj, ctx["header"], source)
+    res = net._compile_function(proj, fn, ctx["header"], source)
     cand = None
     if res.obj is not None:  # it compiled: this is what the coordinator's own compiler made
         try:
