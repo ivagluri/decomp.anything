@@ -21,6 +21,7 @@ from pathlib import Path
 from .. import hostenv, scoring, toolchains, tracefile
 from ..network import NetworkError
 from ..rom import buildinfo, detect, pe
+from .asmtrack import ASM_ARCHS
 from .platform import (
     PLATFORM_COMPILERS,
     SHORT_NAMES,
@@ -249,6 +250,9 @@ class ViewsMixin:
                              proj["id"])["n"]
         retired = self.store.one("SELECT COUNT(*) AS n FROM functions WHERE project_id=? AND status='unmatchable'",
                                  proj["id"])["n"]
+        # the assembly track (Game Boy): hand-written routines documented in assembly, counted apart from C matches
+        doc = self.store.one("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM functions WHERE project_id=? "
+                             "AND status='documented'", proj["id"])
         rom = cfg["rom"]
         detected = None
         if cfg.get("platform") in X86_PLATFORMS:
@@ -285,6 +289,7 @@ class ViewsMixin:
             "functions": agg["total"] or 0, "matched": agg["matched"] or 0, "bytes": agg["bytes"] or 0,
             "matched_bytes": agg["matched_bytes"] or 0, "attempts": agg["attempts"] or 0, "library": lib,
             "unmatchable": retired,
+            "documented": doc["n"], "documented_bytes": doc["b"], "mapped": self.mapped(proj),
             "traced": agg["traced"] or 0, "hits": agg["hits"] or 0,
             "data": self.store.one("SELECT COUNT(*) AS n FROM symbols WHERE project_id=? AND kind!='func'",
                                     proj["id"])["n"],
@@ -457,11 +462,12 @@ class ViewsMixin:
         # who works on what in the room: by address, or by name in a git project (its functions have no addresses)
         key = (lambda r: r["name"]) if link is not None and link.fork else (lambda r: r["vram"])
         remote = {key(c): "@" + c["agent"] for c in (link.claims if link is not None else [])}
+        asm_arch = proj["arch"] in ASM_ARCHS  # (the assembly track's consoles)
         out = []
         for r in rows:
             meta = json.loads(r["meta"] or "{}")
             status = "library" if r["status"] == "library" else (
-                r["status"] if r["status"] in ("matched", "asm", "unmatchable") else
+                r["status"] if r["status"] in ("matched", "asm", "unmatchable", "documented") else
                 "working" if (r["agent"] or key(r) in remote) else "open")
             out.append({"name": r["name"], "vram": r["vram"], "size": r["size"], "insns": r["n_insns"],
                         "unit": r["unit"], "kind": meta.get("kind") or "", "path": meta.get("path") or "",
@@ -469,7 +475,9 @@ class ViewsMixin:
                         "library": meta.get("library"),
                         "best": r["best_score"], "attempts": r["attempts"], "hits": int(r["hits"] or 0),
                         "agent": r["agent"] or remote.get(key(r)), "matched_at": r["matched_at"],
-                        "matched_by": r["matched_by"]})
+                        "matched_by": r["matched_by"],
+                        **({"track": True} if asm_arch and self.asm_track(r) else {}),
+                        **({"sample": True} if r["status"] == "documented" and meta.get("sample") else {})})
         return out
 
     def map_signature(self, slug: str) -> str:
@@ -562,7 +570,13 @@ class ViewsMixin:
                                "ON a.id=n.agent_id WHERE n.function_id=? ORDER BY n.id DESC LIMIT 10", fn["id"])
         x = self.xrefs(proj)
         syms = self.symbols(proj["id"])
-        if not (fn["matched_source"] or fn["best_source"] or latest) and fn["seed"] is None:
+        track = self._on_track(proj, fn)
+        draft = None
+        if track and not (fn["matched_source"] or fn["best_source"] or latest):
+            from ..rom import gb_asm  # a hand-written routine nobody has tried: the draft that rebuilds it
+
+            draft = gb_asm.draft(self._routine(proj, fn))
+        elif not (fn["matched_source"] or fn["best_source"] or latest) and fn["seed"] is None:
             with self._fn_seed_lock(fn["id"]):
                 self._seed_for(fn, proj)
             fn = self._function(fn["name"], slug)
@@ -570,10 +584,14 @@ class ViewsMixin:
             "name": fn["name"], "vram": fn["vram"], "rom_offset": fn["rom_offset"], "size": fn["size"],
             "insns": fn["n_insns"], "status": fn["status"], "best": fn["best_score"],
             "asm": self._asm_text(fn, proj),
-            "source": fn["matched_source"] or fn["best_source"] or (latest["source"] if latest else None) or fn["seed"],
+            "source": (fn["matched_source"] or fn["best_source"] or (latest["source"] if latest else None) or draft
+                       or fn["seed"]),
             "source_kind": ("reconstructed" if fn["status"] == "reconstructed" and fn["best_source"] else
-                            "matched" if fn["matched_source"] else "best" if fn["best_source"] else
-                            "latest" if latest else "draft" if fn["seed"] else None),
+                            ("documented" if fn["status"] == "documented" else "matched") if fn["matched_source"] else
+                            "best" if fn["best_source"] else "latest" if latest else "asm_draft" if draft else
+                            "draft" if fn["seed"] else None),
+            "track": track,
+            "sample": fn["status"] == "documented" and bool(json.loads(fn["meta"] or "{}").get("sample")),
             "scores": [{"score": a["score"], "t": a["created_at"], "agent": a["agent"]} for a in attempts],
             "notes": [dict(n) for n in notes],
             "calls": [syms.label(a) for a in sorted(x["calls"].get(fn["vram"], ()))],

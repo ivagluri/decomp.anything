@@ -55,6 +55,7 @@ from .agenttools import (
     signin,
     version,
 )
+from .asmtrack import ASM_ARCHS
 from .engine import RomNetwork
 
 # Set in every agent CLI's environment unless the operator set it first. Reaching the vendor's model is the point of
@@ -142,6 +143,7 @@ class Session:
             "started_at": self.started_at,
             "model": self.options.get("model") or "",
             "claim_order": self.options.get("claim_order"), "max_insns": self.options.get("max_insns"),
+            "track": self.options.get("track") or "",
             "usd": round(self.usd, 4),
             "tokens": self.tokens,
             "feed": [f for f in self.feed if f["seq"] > since],
@@ -162,6 +164,16 @@ class Manager:
 
     def start(self, kind: str, slug: str, count: int = 1, options: dict | None = None) -> list[str]:
         options = dict(options or {})
+        track = str(options.pop("track", "") or "").strip().lower()
+        if track not in ("", "c", "asm"):
+            raise ValueError("A helper's track is c (match in C) or asm (document hand-written routines).")
+        if track == "asm":
+            proj = self.net.project_row(slug)
+            if (proj["arch"] or "") not in ASM_ARCHS or self.net.is_analysis(proj) or slug in self.net.links:
+                raise ValueError("The assembly track is for Game Boy projects on this computer.")
+            for k in ("focus", "claim_order", "max_insns"):  # C-track choices: they don't apply to routines
+                options.pop(k, None)
+            options["track"] = "asm"
         if "claim_order" in options and str(options["claim_order"]) not in STRATEGIES:
             raise ValueError("Choose a valid function order.")
         if "max_insns" in options:
@@ -292,8 +304,11 @@ class Manager:
         )
         return int(row["n"]) if row else 0
 
-    def _left(self, slug: str, limit: int = 0) -> int:
+    def _left(self, slug: str, limit: int = 0, *, track: str = "") -> int:
         proj = self.net.project_row(slug)
+        if track == "asm":  # hand-written routines still to document
+            return sum(1 for r in self.net.store.all("SELECT status, meta FROM functions WHERE project_id=? AND "
+                                                     "status='asm'", proj["id"]) if self.net.asm_track(r))
         row = self.net.store.one("SELECT COUNT(*) AS n FROM functions WHERE project_id=? AND status='open' "
                                  "AND (? = 0 OR n_insns <= ?)", proj["id"], limit, limit)
         return int(row["n"]) if row else 0
@@ -321,9 +336,14 @@ class Manager:
             self.net.claim_orders[agent.id] = order
         if limit := s.options.get("max_insns"):
             self.net.claim_limits[agent.id] = limit
+        if track := s.options.get("track"):
+            self.net.tracks[agent.id] = track
+            s.push("info", "track: documenting hand-written routines in assembly")
         try:
             self._work(s, agent, token)
         finally:
+            if track:
+                self.net.tracks.pop(agent.id, None)
             if order:
                 self.net.claim_orders.pop(agent.id, None)
             if limit:
@@ -344,9 +364,10 @@ class Manager:
             )
             twins.ordered.wait(120)
         while not s.stop.is_set():
-            limit = s.options.get("max_insns", 0)
-            if self._left(s.slug, limit) == 0:
-                s.push("info", f"No open functions within the {limit}-instruction limit." if limit else "nothing left to decompile here 🎉")
+            limit, track = s.options.get("max_insns", 0), s.options.get("track") or ""
+            if self._left(s.slug, limit, track=track) == 0:
+                s.push("info", "nothing left on the assembly track here 🎉" if track else
+                       f"No open functions within the {limit}-instruction limit." if limit else "nothing left to decompile here 🎉")
                 break
             if (cap := self.over_budget(s.slug)) is not None:
                 s.push("info", f"stopping: the agents on this project have spent the ${cap:.2f} budget (Setup)")
@@ -455,6 +476,8 @@ class Manager:
                 count=s.options.get("per_session", PER_SESSION),
                 guides=", ".join(f'guide("{g}")' for g in guides),
             )
+        if s.options.get("track") == "asm":
+            return tools.ASM_PROMPT.format(title=ov["title"], count=s.options.get("per_session", PER_SESSION))
         platform = ov.get("platform") or ""
         language = ov.get("source_language") or "C"
         if platform in ("windows", "linux"):

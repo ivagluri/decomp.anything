@@ -13,8 +13,6 @@ from decompnet.rom import gb_asm
 
 from .test_gb import make_rom
 
-ASM_TRACK = pytest.mark.xfail(strict=True, reason="the assembly track (documented routines) is not ported yet: FORK_REVIEW.md")
-
 pytestmark = pytest.mark.skipif(toolchains.installed("mgbdis") is None or toolchains.installed("rgbds") is None,
                                 reason="needs mgbdis and RGBDS (Setup installs them)")
 
@@ -118,7 +116,6 @@ def _documented(tmp_path, text=SET_BANK):
     return net, slug
 
 
-@ASM_TRACK
 @pytest.mark.skipif(not gb_asm.available(), reason="needs RGBDS")
 def test_a_documented_routine_goes_in_place_of_its_bytes(tmp_path):
     from pathlib import Path
@@ -138,7 +135,6 @@ def test_a_documented_routine_goes_in_place_of_its_bytes(tmp_path):
     assert plain.returncode == 0 and "identical" in plain.stdout
 
 
-@ASM_TRACK
 @pytest.mark.skipif(not gb_asm.available(), reason="needs RGBDS")
 def test_a_documented_routine_that_no_longer_passes_stays_as_mgbdis_has_it(tmp_path):
     """Judged again with the project's names as they are now: one a name has changed under is left out, and said."""
@@ -152,7 +148,6 @@ def test_a_documented_routine_that_no_longer_passes_stays_as_mgbdis_has_it(tmp_p
     assert "hCurrentBank" in res["left_out"][0][1]
 
 
-@ASM_TRACK
 @pytest.mark.skipif(not gb_asm.available(), reason="needs RGBDS")
 def test_renaming_a_name_rewrites_the_documented_routines_that_use_it(tmp_path):
     net, slug = _documented(tmp_path, SET_BANK.replace("    ld [rROMB0], a\n", ".hCurrentBank:\n    ld [rROMB0], a\n"))

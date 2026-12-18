@@ -85,7 +85,14 @@ class RoomOpsMixin:
         except NetworkError:
             return None
 
-    def claim(self, agent: Agent, project: str | None = None, function: str | None = None, strategy: str = "easiest") -> str:
+    def claim(self, agent: Agent, project: str | None = None, function: str | None = None, strategy: str = "easiest",
+              track: str = "") -> str:
+        track = (track or "").strip().lower()
+        if track not in ("", "c", "asm", "assembly"):
+            raise NetworkError("track is c (match it in C) or asm (document a hand-written Game Boy routine)")
+        if not self.fork_slug(project) and (track in ("asm", "assembly")
+                                            or (function and self._on_asm_track(function, project))):
+            return self.claim_asm(agent, project, function)
         try:
             proj = self._project(project)
         except NetworkError:

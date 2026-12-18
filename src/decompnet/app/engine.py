@@ -38,6 +38,7 @@ from ..elfobj import FunctionObj
 from ..network import Agent, Network, NetworkError, _hash_token
 from ..rom import match, split
 from ..rom.symbols import ADDRESS, AUTO_TOKEN, Symbol, SymbolTable
+from .asmtrack import AsmTrackMixin
 from .autopilot import AutopilotMixin
 from .banked import BANKED_PLATFORMS, BankedMixin
 from .contents import ContentsMixin
@@ -84,6 +85,7 @@ def _stored(text: str | None, what: str, default: str = "{}"):
 
 
 class RomNetwork(
+    AsmTrackMixin,
     BankedMixin,
     CreationMixin,
     ContentsMixin,
@@ -123,6 +125,7 @@ class RomNetwork(
         # same-entry race between two tabs without a per-entry lock map.
         self._extract_lock = threading.Lock()
         self.links: dict = {}  # slug -> collab.Link, for projects joined from a friend's room
+        self.tracks: dict[int, str] = {}  # agent id -> the track a helper was started on ("asm": app/asmtrack.py)
         self.rooms: dict = {}  # slug -> collab.Room, for projects this computer shares
         self._remote_ids: dict[str, int] = {}
         self._ops: dict[int, dict] = {}  # project id -> look-alike index
@@ -482,6 +485,8 @@ class RomNetwork(
         proj = self.store.one("SELECT * FROM projects WHERE id=?", fn["project_id"])
         if proj is None:
             raise NetworkError(f"{fn['name']} belongs to a project that no longer exists")
+        if self._on_track(proj, fn):
+            return self._asm_brief(fn, agent, header)
         if self.is_rom(proj) and fn["status"] != "matched" and not fn["best_source"] and fn["seed"] is None:
             with self._fn_seed_lock(fn["id"]):
                 self._seed_for(self._function(fn["name"], proj["slug"]), proj)
