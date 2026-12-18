@@ -162,10 +162,15 @@ def _linux_flags(flags: list[str], pie: bool) -> list[str]:
     """A Linux toolchain's flags for this program: position-independent programs are compiled -fPIE."""
     return [f for f in flags if f not in ("-fno-pic", "-fno-pie")] + ["-fPIE"] if pie else list(flags)
 
-GP_NOTE = """
+LEGACY_GP_NOTE = """
 /* This game keeps small globals (8 bytes or less) in $gp-relative small data. Declare those here WITHOUT
  * `extern` (for example `s32 D_8001B278;`): then the compiler reads them through $gp, like the game does.
  * With `extern`, it builds the full address instead and the function can't match. */
+"""
+GP_NOTE = """
+/* Small globals can use $gp-relative small data; the function brief shows this unit's -G threshold.
+ * Declare GP-relative globals here WITHOUT `extern` (for example `s32 D_8001B278;`), so GCC knows their sizes.
+ * Compiler flags, declarations and storage sections all affect whether an access uses $gp. */
 """
 
 BASE_HEADER = """/* context.h for {title}: shared by every function. Agents grow it with edit_context:

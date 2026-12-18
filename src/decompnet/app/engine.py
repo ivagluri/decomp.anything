@@ -50,6 +50,8 @@ from .intake import IntakeMixin
 from .platform import (
     BASE_HEADER,
     COMPILERS,
+    GP_NOTE,
+    LEGACY_GP_NOTE,
     MW_VERSIONS,
     PLATFORM_STATUS,
     SHORT_NAMES,
@@ -530,7 +532,26 @@ class RomNetwork(
 
     def get_context(self, project: str | None, function: str | None = None) -> str:
         self._rom_only(project, "get_context")
+        if function:
+            fn = self._function(function, project)
+            proj = self.store.must_one("SELECT * FROM projects WHERE id=?", fn["project_id"])
+        else:
+            proj = self._project(project)
+        if self.cfg(proj).get("platform") == "psx" and self._link(proj["slug"]) is None:
+            with self.store.tx() as db:
+                self._refresh_gp_guidance(db, proj["id"])
         return super().get_context(project, function)
+
+    def _refresh_gp_guidance(self, db, project_id: int) -> None:
+        """Replace only our old generated comment, preserving its line count and every C token."""
+        rows = db.execute("SELECT * FROM context_versions c WHERE project_id=? AND version=(SELECT MAX(version) "
+                          "FROM context_versions WHERE project_id=c.project_id AND unit=c.unit)", (project_id,)).fetchall()
+        for row in rows:
+            if LEGACY_GP_NOTE in row["header"]:
+                version = self._next_version(db, project_id)
+                db.execute("INSERT INTO context_versions(project_id,version,header,agent_id,message,created_at,unit) "
+                           "VALUES(?,?,?,NULL,?,?,?)", (project_id, version, row["header"].replace(LEGACY_GP_NOTE, GP_NOTE),
+                                                     "update small-data guidance", time.time(), row["unit"]))
 
     def _brief(self, fn, agent, header):
         if self.cfg(self.store.one("SELECT config FROM projects WHERE id=?", fn["project_id"])).get("kind") == "fork":

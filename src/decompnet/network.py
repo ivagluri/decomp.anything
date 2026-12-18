@@ -400,7 +400,15 @@ class Network:
         cfg = json.loads(proj["config"] or "{}")
         if cfg.get("compiler"):
             compiler = compiler_settings(cfg, fn["unit"])
-            lines.append(f"compiler {compiler.get('toolchain', 'project command')}, flags: {' '.join(compiler.get('flags', []))}")
+            flags = compiler.get("flags", toolchains.get(compiler["toolchain"]).flags if compiler.get("toolchain") else [])
+            lines.append(f"compiler {compiler.get('toolchain', 'project command')}, flags: {' '.join(flags)}")
+            if cfg.get("platform") == "psx":
+                from .rom.small_data import threshold
+
+                limit = threshold(flags)
+                note = "disabled" if limit == 0 else "bytes; inferred thresholds need compile verification"
+                lines.append(f"small data: -G{limit} ({note})" if limit is not None
+                             else "small data: the selected -G option could not be read")
             if compiler.get("aspsx"):
                 lines.append(f"assembler: maspsx emulating ASPSX {compiler['aspsx']}")
         if claim:

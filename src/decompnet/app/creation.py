@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .. import rea, seeds, toolchains
 from ..network import NetworkError
+from ..project import compiler_settings
 from ..rom import buildinfo, debuginfo, detect, library, match, pe, split
 from ..rom.symbols import IDENT, Symbol, SymbolTable
 from . import analysis, sources
@@ -452,24 +453,40 @@ class CreationMixin:
         toolchain = toolchain or DEFAULT_TOOLCHAIN.get(res.compiler, DEFAULT_TOOLCHAIN[info["compiler_guess"]])
         tc = toolchains.get(toolchain)
         default_flags = tc.flags
-        if picked.platform in ("psx", "ps2"):
+        small_data_report = None
+        if picked.platform == "psx":
+            from ..rom import small_data
+
+            small_data_report = small_data.analyze(
+                [{"name": f.name, "unit": f.segment, "target": b"".join(ln.word.to_bytes(4, "little") for ln in f.lines)}
+                 for f in res.functions],
+                [{"name": s.name, "address": s.vram, "size": s.size, "kind": s.kind} for s in res.data], res.gp)
+            resident = small_data_report["units"].get(small_data_report["default_unit"], {})
+            default_flags = small_data.with_threshold(tc.flags, resident.get("default_threshold", 0))
+            small_data_report["gp_source"] = "header" if info.get("gp") else "entry" if res.gp else "unused or unresolved"
+        elif picked.platform == "ps2":
             default_flags = [f for f in tc.flags if not f.startswith("-G")] + [f"-G{8 if res.gp else 0}"]
         cfg = {
             "kind": "rom", "platform": picked.platform, "big_endian": picked.big_endian, "gp": res.gp,
             "rom": {**info, "file": res.image or picked.filename, "program": picked.filename},
             "segments": [vars(s) for s in res.segments],
-            "compiler": {"toolchain": toolchain, "flags": flags or default_flags, "timeout": 20},
+            "compiler": {"toolchain": toolchain, "flags": default_flags if flags is None else flags, "timeout": 20},
             "legal": {"basis": "personal-copy", "license": "personal use only",
                       "statement": "imported by the owner of this copy of the game, who confirmed it was legally obtained",
                       "confirmed_at": time.time()},
             "context": {"file": None},
         }
-        if picked.platform == "psx" and flags is None and picked.overlays:
-            # overlays default to -G0 (no gp-relative small data); resident code and each overlay can be tuned in Settings
+        if picked.platform == "psx" and flags is None and picked.overlays and small_data_report is not None:
+            # each overlay gets the -G its own instructions suggest; resident code and overlays can be tuned in Settings
             cfg["compiler"]["units"] = {
-                f"ovl_{name}": {"flags": [f for f in default_flags if not f.startswith("-G")] + ["-G0"]}
+                f"ovl_{name}": {"flags": small_data.with_threshold(default_flags, small_data_report["units"].get(
+                    f"ovl_{name}", {}).get("default_threshold", 0))}
                 for name, *_ in picked.overlays
             }
+        if small_data_report is not None:
+            cfg["small_data"] = small_data_report
+            for unit, row in small_data_report["units"].items():
+                row["active_threshold"] = small_data.threshold(compiler_settings(cfg, unit).get("flags", tc.flags))
         symbols = SymbolTable()
         for name, addr in res.named.items():
             symbols.add(Symbol(name, addr, 0, "func"), reindex=False)
