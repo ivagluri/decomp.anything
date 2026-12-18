@@ -83,7 +83,7 @@ function fnBadge(d = S.fnDetail) {
   const working = S.claims.find((c) => c.name === d.name);
   const st = $("fnStatus");
   st.className = "badge " + (d.status === "matched" ? "matched" : d.status === "documented" ? "documented" : working ? "working" : "");
-  st.textContent = d.status === "matched" ? "matched" : d.status === "documented" ? (d.sample ? "documented · look over" : "documented") : d.status === "asm" && d.track ? "to document" : working ? `${working.agent} working` : d.best != null ? `best ${pctText(pctOf(d.best, d.insns))}` : "not started";
+  st.textContent = d.status === "matched" ? "matched" : d.status === "documented" ? (d.sample ? "documented · look over" : "documented") : d.status === "asm" && d.track ? "to document" : working ? `${agentName(working.agent)} working` : d.best != null ? `best ${pctText(pctOf(d.best, d.insns))}` : "not started";
 }
 
 function showFnTab(tab) {
