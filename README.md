@@ -1,5 +1,13 @@
 # decomp.anything
 
+> Since the original decomp.wtf project ended, many separate forks with useful features have surfaced, each going
+> its own way. I thought it would be valuable to condense that work back into one project, the way the original was.
+> This fork builds on [giveen's decomp.anything](https://github.com/giveen/decomp.anything) and adds Game Boy, NES,
+> Master System / Game Gear and Commodore 64 support, the PlayStation work from the 8-bit forks, fixes from other
+> forks, and Apple Silicon Macs as a tested host. [FORK_REVIEW.md](FORK_REVIEW.md) records where each piece came
+> from and what was left out; [FORK_WATCH.md](FORK_WATCH.md) lists the forks this one keeps an eye on. Credit for the
+> features goes to the people who wrote them.
+
 **Point an AI agent at something you own and take it apart.** decomp.anything is a matching-decompilation and
 reverse-engineering workbench for games, Windows and Linux programs, apps, web pages, firmware and plain files.
 Agents write C or C++ against the real binary, the original compiler builds it, and the result is checked byte for byte —
@@ -37,21 +45,6 @@ functions instead.
   <img alt="Python 3.12 or newer" src="https://img.shields.io/badge/python-3.12%2B-15140f?style=flat-square">
   <img alt="Works with any MCP agent" src="https://img.shields.io/badge/agents-any%20MCP%20client-157a49?style=flat-square">
 </p>
-
-## Bringing the forks back together
-
-Since the original decomp.wtf project ended, many separate forks with useful features have surfaced, each going its
-own way. This one tries to condense that work back into a single project, the way the original was. It builds on
-[giveen's decomp.anything](https://github.com/giveen/decomp.anything) and adds, among other things:
-
-- Game Boy, NES, Master System / Game Gear and Commodore 64 support, with assembly tracks for hand-written code;
-- the PlayStation work from the shared 8-bit forks (compiler profiles per unit, PSY-Q signatures, disc export, and
-  more);
-- fixes picked from other forks, and Apple Silicon Macs as a tested host with native compilers.
-
-Every port keeps its source fork's commit in [FORK_REVIEW.md](FORK_REVIEW.md), with what was left out and why.
-[FORK_WATCH.md](FORK_WATCH.md) lists the forks this one keeps an eye on. Credit for the features goes to the people
-who wrote them in those forks.
 
 ## Fork of decomp.wtf
 
