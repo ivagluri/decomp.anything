@@ -201,6 +201,11 @@ a.ghost, a.primary { text-decoration: none; }
 .check input { margin-top: 3px; accent-color: var(--match); width: 16px; height: 16px; flex: none; }
 .check.inline { padding: 9px 12px; }
 .field { display: grid; gap: 6px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.restart-fields { border: 0; margin: 0; padding: 0; }
+.restart-fields legend { padding: 0; margin-bottom: 2px; }
+.restart-fields label { display: flex; align-items: center; gap: 6px; color: var(--ink); }
+.restart-fields input[inputmode] { width: 4.5em; height: 30px; }
+.restart-fields input[type="radio"], .restart-fields input[type="checkbox"] { width: auto; height: auto; }
 .field select, .field input, .lz-custom, .field textarea, .pad > textarea {
   height: 36px; width: 100%; border-radius: 9px; border: 1px solid var(--line); background: var(--raise); padding: 0 10px; font-size: 14px; color: var(--ink);
 }

@@ -210,6 +210,7 @@ class Settings:
                     current[k] = max(2048, n) if k == "context_tokens" else max(1, min(n, 32))
                 else:
                     current.pop(k, None)
+            restart(current, data)
             if data.get("api_key") and "•" not in str(data["api_key"]):
                 current["api_key"] = str(data["api_key"]).strip()
             if data.get("clear_key"):
@@ -241,7 +242,35 @@ def _session_options(entry: dict) -> dict:
     """What a built-in agent session needs from its endpoint."""
     out = {"endpoint": entry.get("id") or "", "provider": entry["provider"], "base_url": entry["base_url"],
            "model": entry["model"], "provider_name": entry["name"]}
-    return out | {k: entry[k] for k in ("api_key", "context_tokens") if entry.get(k)}
+    return out | {k: entry[k] for k in ("api_key", "context_tokens", "restart_mode", "restart_messages", "restart_percent",
+                                        "nudge") if entry.get(k)}
+
+
+def restart(current: dict, data: dict) -> None:
+    """When a helper's conversation starts fresh: after a number of messages (the default, 80) or at a share of the
+    model's context; and whether a session that has done nothing yet is nudged to compile or note first."""
+    if "restart_mode" in data:
+        mode = str(data["restart_mode"] or "messages")
+        if mode not in ("messages", "context"):
+            raise ValueError("start fresh after a number of messages or at a share of the context")
+        current["restart_mode"] = mode
+    for k, low, high, what in (("restart_messages", 20, 2000, "messages, like 80"),
+                               ("restart_percent", 10, 95, "percent of the context, 10 to 95")):
+        if k in data:
+            raw = str(data[k] or "").strip()
+            if not raw:
+                current.pop(k, None)
+                continue
+            try:
+                n = int(raw)
+            except ValueError:
+                raise ValueError(f"start fresh after a number of {what}") from None
+            current[k] = max(low, min(n, high))
+    if "nudge" in data:
+        if data["nudge"] in (True, "true", "1", 1, "on"):
+            current["nudge"] = True
+        else:
+            current.pop("nudge", None)
 
 
 def _spread(settings: Settings, manager, picked: list[str], count: int, given: dict) -> list[tuple[dict, int]]:

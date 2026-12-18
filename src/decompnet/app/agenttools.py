@@ -93,7 +93,7 @@ def endpoint_entry(e: dict) -> dict:
     out = {"id": str(e.get("id") or ""), "provider": provider, "base_url": base,
            "model": (e.get("model") or preset["model"]).strip(),
            "name": (e.get("name") or "").strip() or (host if moved and host else preset["name"]) or "API"}
-    for k in ("api_key", "context_tokens", "max_sessions"):
+    for k in ("api_key", "context_tokens", "max_sessions", "restart_mode", "restart_messages", "restart_percent", "nudge"):
         if e.get(k):
             out[k] = e[k]
     return out

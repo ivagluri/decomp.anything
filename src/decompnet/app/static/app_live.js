@@ -266,7 +266,20 @@ function endpointFields(e, compact = false) {
     <label class="field wide"><span>API key (stored only on this computer, sent only to this address)</span><input data-f="key" type="password" placeholder="${e.has_key ? esc(e.api_key) : "paste your key (none for local models)"}" autocomplete="off"></label>
     ${compact ? "" : `<label class="field"><span>Name</span><input data-f="name" value="${esc(e.id ? e.name : "")}" placeholder="${esc(e.id ? e.name : "e.g. gpu-box")}"></label>
     <label class="field"><span>Context size (tokens)</span><input data-f="ctx" class="mono" inputmode="numeric" placeholder="automatic" value="${esc(String(e.context_tokens || ""))}"></label>
-    <label class="field"><span>Sessions at once</span><input data-f="max" class="mono" inputmode="numeric" placeholder="no limit" value="${esc(String(e.max_sessions || ""))}"></label>`}`;
+    <label class="field"><span>Sessions at once</span><input data-f="max" class="mono" inputmode="numeric" placeholder="no limit" value="${esc(String(e.max_sessions || ""))}"></label>
+    ${restartFields(e)}`}`;
+}
+/* When a helper's conversation starts fresh (what it read is dropped): after a number of messages, or once it fills a
+   share of the model's context; and whether a session that has done nothing yet is asked to compile or note first. */
+function restartFields(e) {
+  const ctx = e.restart_mode === "context", name = `rs-${esc(e.id || "new")}`;
+  return `<fieldset class="field wide restart-fields"><legend>Start the conversation fresh</legend>
+      <label><input type="radio" name="${name}" data-f="rmode" value="messages" ${ctx ? "" : "checked"}> after
+        <input data-f="rmsg" class="mono" inputmode="numeric" size="4" placeholder="80" value="${esc(String(e.restart_messages || ""))}"> messages</label>
+      <label><input type="radio" name="${name}" data-f="rmode" value="context" ${ctx ? "checked" : ""}> at
+        <input data-f="rpct" class="mono" inputmode="numeric" size="3" placeholder="70" value="${esc(String(e.restart_percent || ""))}"> % of the model's context</label>
+      <label><input type="checkbox" data-f="nudge" ${e.nudge ? "checked" : ""}> first ask a session that hasn't compiled or noted anything to do so</label>
+    </fieldset>`;
 }
 function wireEndpointFields(box) {
   box.querySelectorAll('[data-f="prov"]').forEach((sel) => {
@@ -282,6 +295,11 @@ function endpointData(scope, id = "") {
   const out = { provider: f("prov").value, base_url: f("base").value, model: f("model").value, api_key: f("key").value };
   if (id) out.id = id;
   if (f("name")) Object.assign(out, { name: f("name").value, context_tokens: f("ctx").value, max_sessions: f("max").value });
+  if (f("rmsg")) {
+    const mode = scope.querySelector('[data-f="rmode"]:checked');
+    Object.assign(out, { restart_mode: mode ? mode.value : "messages", restart_messages: f("rmsg").value,
+                         restart_percent: f("rpct").value, nudge: f("nudge").checked });
+  }
   return out;
 }
 

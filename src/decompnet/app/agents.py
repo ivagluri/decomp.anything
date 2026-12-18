@@ -730,7 +730,11 @@ class Manager:
             analysis = False
         schema = api_tool_schemas(fork=bool(self.net.fork_slug(s.slug)), analysis=analysis)
         messages = [{"role": "system", "content": tools.INSTRUCTIONS}, {"role": "user", "content": self.prompt(s)}]
-        used_tool = False
+        used_tool = nudged = False
+        grace = 0
+        nudge = bool(s.options.get("nudge"))
+        before = self._progress(agent.id) if nudge else 0  # (a session that adds nothing to this is nudged first)
+        grown = _tokens(messages)  # what the conversation holds before trimming: the share-of-context limit's measure
         client = httpx.Client(timeout=httpx.Timeout(300, connect=15))
         s.http = client  # stop() closes this, so a long local generation doesn't keep the session alive
         try:
@@ -788,6 +792,7 @@ class Manager:
                         s.push("text", msg["content"])
                     calls = msg.get("tool_calls") or []
                     messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")} | {"role": "assistant"})
+                    grown += _tokens(messages[-1])
                     if not calls:
                         return used_tool
                     for c in calls:
@@ -804,8 +809,20 @@ class Manager:
                         if s.stop.is_set():
                             return True
                         messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
-                    if len(messages) > 80:  # keep the conversation small: summarize by restarting fresh
-                        return True
+                        grown += _tokens(result)
+                    if (why := restart_due(s.options, len(messages), grown, window)) is None:
+                        continue
+                    idle = nudge and self._progress(agent.id) == before
+                    if nudged and idle and (grace := grace - 1) > 0:
+                        continue  # the nudged session gets a few more replies to act on it
+                    if idle and not nudged:
+                        nudged, grace = True, NUDGE_GRACE
+                        messages.append({"role": "user", "content": NUDGE})
+                        s.push("info", f"the conversation reached {why} with nothing compiled or noted yet: asked the "
+                                       f"model to compile or note what it has ({NUDGE_GRACE} more replies)")
+                        continue
+                    s.push("info", f"starting fresh: the conversation reached {why}")
+                    return True
             return used_tool
         except httpx.HTTPError:
             if s.stop.is_set():  # stop() closed the request: this isn't an agent failure
@@ -813,6 +830,24 @@ class Manager:
             raise
         finally:
             s.http = None
+
+
+RESTART_MESSAGES = 80  # the default: a conversation this long starts fresh (helpers' Agents & models setting)
+RESTART_PERCENT = 70
+NUDGE_GRACE = 6
+NUDGE = ("The conversation is about to start fresh and nothing has been compiled or noted yet, so what you found would "
+         "be lost. Now: compile_and_diff your best attempt for a function you claimed, even if it's rough; or add_note "
+         "what you found and what blocks you, then release_function.")
+
+
+def restart_due(options: dict, messages: int, grown: int, window: int) -> str | None:
+    """Why the conversation should start fresh now, or None: after `restart_messages` messages (the default), or once
+    what it holds, before trimming, passes `restart_percent` of the model's context."""
+    if options.get("restart_mode") == "context":
+        share = int(options.get("restart_percent") or RESTART_PERCENT)
+        return f"{share}% of the model's context" if grown > window * share / 100 else None
+    limit = int(options.get("restart_messages") or RESTART_MESSAGES)
+    return f"{limit} messages" if messages > limit else None
 
 
 def _tokens(obj) -> int:
