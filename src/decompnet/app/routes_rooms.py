@@ -214,7 +214,10 @@ def register(ctx: ServerContext) -> None:
         link, name = q.get("link", ""), q.get("name", "")
         game: Path | None = None
         if q.get("path"):  # a file on this computer (a disc is gigabytes: not through the browser)
-            game = hostenv.local_path(q["path"])
+            try:
+                game = hostenv.local_path(q["path"])
+            except ValueError as e:  # (another WSL distribution's path)
+                return fail(e)
             if not game.is_file():
                 return fail(ValueError(f"no file at {game}"))
         else:  # the browser's upload, streamed to disk

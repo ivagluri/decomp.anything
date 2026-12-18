@@ -475,3 +475,25 @@ def test_c_code_going_into_a_cpp_file_gets_c_linkage(tmp_path, monkeypatch):
     assert net.forks.c_linkage({"root": str(tmp_path)}, row("fn_1_1", "c"), row("fn_1_BB34", "b"), source) is None  # C++ to C++
     static = source.replace("int fn_1_BB34", "static int fn_1_BB34")
     assert net.forks.c_linkage({"root": str(tmp_path)}, row("fn_1_1EE74", "a"), row("fn_1_BB34", "b"), static) is None
+
+
+def test_an_empty_function_never_reads_as_a_match(monkeypatch, tmp_path):
+    """objdiff reports the target's instructions with no diff_kind when nothing on the other side is paired with
+    them, and a diff of all-blank rows used to read as 100%: a function clang compiled away (a machine draft reading
+    an uninitialized pseudo-local, say) was committed as a match. (GuilhermeFaga 9f4937ed; their test builds COFF
+    objects, this one feeds objdiff's report directly.)"""
+    import json as _json
+
+    from decompnet.forks import objdiff
+
+    ins = [{"instruction": {"address": a, "formatted": "nop"}} for a in (0, 1, 2)]
+
+    def report(right):
+        return _json.dumps({"left": {"symbols": [{"name": "demo", "kind": "SYMBOL_FUNCTION", "instructions": ins}]},
+                            "right": {"symbols": [{"name": "demo", "kind": "SYMBOL_FUNCTION", "instructions": right}]}})
+    # (the objects aren't read: objdiff's report is what's under test)
+    monkeypatch.setattr(objdiff, "_run", lambda *a, **k: report([]))
+    d = objdiff.diff(tmp_path / "t.o", tmp_path / "b.o", "demo", cwd=tmp_path)
+    assert d.match_percent == 0.0 and not d.matched
+    monkeypatch.setattr(objdiff, "_run", lambda *a, **k: report(ins))
+    assert objdiff.diff(tmp_path / "t.o", tmp_path / "b.o", "demo", cwd=tmp_path).match_percent == 100.0

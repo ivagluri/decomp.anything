@@ -441,6 +441,9 @@ class RomEditMixin:
         units = self._unit_contexts(proj["id"])
         current_ctx = {u: self._must_context(proj["id"], u) for u in ({""} | units)}
         changed = {u: word.sub(new, c["header"]) for u, c in current_ctx.items() if word.search(c["header"])}
+        for u, h in changed.items():  # a rename may not turn a header macro into one that pastes in assembly
+            if (pasted := self._new_asm_macros(current_ctx[u]["header"], h)):
+                return pasted
         matched = self.store.all("SELECT * FROM functions WHERE project_id=? AND status='matched'", proj["id"])
         rewritten = {r["id"]: word.sub(new, r["matched_source"]) for r in matched}
         renamed_rows = [dict(r) | {"name": new if r["name"] == old else r["name"]} for r in matched]

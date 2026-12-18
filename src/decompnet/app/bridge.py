@@ -35,6 +35,14 @@ def _log(msg: str) -> None:
     print(f"decomp mcp: {msg}", file=sys.stderr, flush=True)
 
 
+def stale_token(result) -> bool:
+    """True for the app's answer when the token this bridge holds is from an app that has since restarted on the same
+    port (an update, or the user started it again): every tool call says "invalid API token" until the bridge mints
+    a new identity. It comes back as an error *result*, not an exception. (From GuilhermeFaga eb6ba9a4.)"""
+    content = getattr(result, "content", None) or []
+    return "invalid api token" in " ".join(getattr(x, "text", "") or "" for x in content).lower()
+
+
 def _session_lost(text: str) -> bool:
     """Whether a tool error means this MCP session is gone (app restarted, or the token was replaced)."""
     text = text.lower()
@@ -146,17 +154,20 @@ async def proxy(info: dict, token: str, name: str, helper: bool = False) -> None
                 await changed.wait_for(lambda: conn["remote"] is not None)
                 remote, gen = conn["remote"], conn["gen"]
             try:
-                return await fn(remote)
+                result = await fn(remote)
+                if attempt or not stale_token(result):
+                    return result
+                conn["auth_lost"] = True  # an error result, not an exception: the app restarted on the same port
             except Exception as e:
                 if attempt or not lost(e):
                     raise
                 if "invalid api token" in str(e).lower() or "missing api token" in str(e).lower():
                     conn["auth_lost"] = True
-                async with changed:
-                    if conn["gen"] == gen:  # the first call to notice: ask for a new session
-                        conn["remote"] = None
-                        want_new.set()
-                    await changed.wait_for(lambda g=gen: conn["gen"] > g)
+            async with changed:
+                if conn["gen"] == gen:  # the first call to notice: ask for a new session
+                    conn["remote"] = None
+                    want_new.set()
+                await changed.wait_for(lambda g=gen: conn["gen"] > g)
 
     async with anyio.create_task_group() as tg:
         tg.start_soon(keep_connected)

@@ -132,7 +132,7 @@ def register(ctx: ServerContext) -> None:
         for slug, ov, why in overviews():
             out.append({k: ov.get(k) for k in ("slug", "title", "kind", "origin", "platform", "platform_name", "ready",
                                                 "entries", "files", "functions", "matched", "bytes", "matched_bytes",
-                                                "last_activity")}
+                                                "documented", "documented_bytes", "asm_only", "last_activity")}
                        | {"parent": (ov.get("source") or {}).get("parent"),
                           "entry": (ov.get("source") or {}).get("entry")}
                        | {"working": running.get(slug, 0), "room": (ov.get("room") or {}).get("role"),
@@ -193,7 +193,10 @@ def register(ctx: ServerContext) -> None:
             if q.get("confirmed") != "1":
                 return fail(ValueError("confirm that this is your own legally obtained copy of the game"))
             if q.get("path"):
-                game = hostenv.local_path(q["path"])
+                try:
+                    game = hostenv.local_path(q["path"])
+                except ValueError as e:  # (another WSL distribution's path)
+                    return fail(e)
                 app_dir = game.is_dir()
                 if not game.is_file() and not app_dir:
                     return fail(ValueError(f"no file or folder at {game}"))
