@@ -83,10 +83,40 @@ for (const id of ["activity", "thoughts"]) {
   pill.onclick = () => { list.scrollTop = 0; feedSeen(list); };
   list.addEventListener("scroll", () => { if (!feedAway(list)) feedSeen(list); }, { passive: true });
 }
-function addLine(t, html, first) {
+/* One agent's activity: both feeds keep every line, tagged with its agent, and hide the others' (S.feedAgent: an agent,
+   or none for all). The chips above them list the agents seen; the Agents tab's ↗ opens this on one. */
+function feedShown(li) {
+  return !S.feedAgent || li.classList.contains("placeholder") || li.dataset.agent === S.feedAgent;
+}
+function applyFeedFilter() {
+  for (const id of ["activity", "thoughts"]) $(id)?.querySelectorAll("li").forEach((li) => { li.hidden = !feedShown(li); });
+  renderFeedFilter();
+}
+function renderFeedFilter() {
+  const box = $("feedFilter");
+  if (!box) return;
+  const seen = new Set([...(S.sessions || []).map((s) => s.agent)]);
+  for (const id of ["activity", "thoughts"]) $(id)?.querySelectorAll("li[data-agent]").forEach((li) => { if (li.dataset.agent) seen.add(li.dataset.agent); });
+  if (S.feedAgent) seen.add(S.feedAgent);
+  const chips = [["", "All"], ...[...seen].map((a) => [a, agentName(a)])];
+  const html = chips.length < 3 && !S.feedAgent ? "" : chips.map(([a, name]) =>
+    `<button type="button" class="chip ${(S.feedAgent || "") === a ? "on" : ""}" data-agent="${esc(a)}"${a ? ` title="${esc(agentTitle(a) || a)}"` : ""}>${esc(name)}</button>`).join("");
+  if (box._lastHtml === html) return;
+  box._lastHtml = html;
+  box.innerHTML = html;
+  box.querySelectorAll("[data-agent]").forEach((b) => { b.onclick = () => showAgentFeed(b.dataset.agent); });
+}
+function showAgentFeed(agent) {
+  S.feedAgent = agent || "";
+  applyFeedFilter();
+  for (const id of ["activity", "thoughts"]) { const list = $(id); if (list) { list.scrollTop = 0; feedSeen(list); } }
+}
+function addLine(t, html, first, agent = "") {
   const list = $("activity");
   const li = document.createElement("li");
   if (!first) li.className = "fresh";
+  li.dataset.agent = agent || "";
+  li.hidden = !feedShown(li);
   li.innerHTML = `<time>${clock(t)}</time><span>${html}</span>`;
   list.querySelector(".placeholder")?.remove();
   prependFeed(list, li, first);
@@ -103,7 +133,7 @@ function touchGroup(agent, fn, t, change, first) {
     const list = $("activity");
     if (!feedAway(list) && g.li !== list.firstElementChild) list.prepend(g.li);
     if (!first) { g.li.classList.remove("fresh"); void g.li.offsetWidth; g.li.classList.add("fresh"); }
-  } else g.li = addLine(t, groupHtml(g), first);
+  } else g.li = addLine(t, groupHtml(g), first, agent);
   if (g.matched || g.released) groups.delete(key);
 }
 
@@ -112,7 +142,7 @@ function autopilotLine(t, first, done) {
   const a = S.apFeed || (S.apFeed = { tried: 0, matched: 0, li: null });
   const html = `<span class="who">autopilot</span> ${done ? esc(done) : `tried ${plural(a.tried, "machine draft")}${a.matched ? ` · <span class="ok">${a.matched} matched</span>` : ""}`}`;
   if (a.li && a.li.isConnected) { a.li.querySelector("time").textContent = clock(t); a.li.querySelector("span").innerHTML = html; }
-  else a.li = addLine(t, html, first);
+  else a.li = addLine(t, html, first, AUTO);
 }
 function addActivity(events, attempts, first) {
   const items = [...events.map((e) => ({ t: e.created_at, ev: e })), ...attempts.map((a) => ({ t: a.created_at, at: a }))];
@@ -135,8 +165,9 @@ function addActivity(events, attempts, first) {
     } else if (it.ev.kind === "claim") touchGroup(it.ev.agent, it.ev.detail, it.t, () => {}, first);
     else if (it.ev.kind === "match") touchGroup(it.ev.agent, it.ev.detail, it.t, (g) => { g.matched = true; }, first);
     else if (it.ev.kind === "release") touchGroup(it.ev.agent, it.ev.detail, it.t, (g) => { g.released = true; }, first);
-    else addLine(it.t, eventHtml(it.ev), first);
+    else addLine(it.t, eventHtml(it.ev), first, it.ev.agent);
   }
+  renderFeedFilter();
   const list = $("activity");
   while (list.children.length > 300) list.lastChild.remove();
   list.querySelectorAll(".fn").forEach((x) => { x.onclick = () => openFn(x.dataset.fn); });
@@ -155,7 +186,7 @@ function miniMarkdown(text) {
 function addThoughts(sessions, first) {
   const list = $("thoughts");
   const items = [];
-  for (const s of sessions) for (const f of s.feed) items.push({ ...f, label: s.label });
+  for (const s of sessions) for (const f of s.feed) items.push({ ...f, label: s.label, agent: s.agent });
   items.sort((a, b) => a.t - b.t);
   for (const it of items) {
     const li = document.createElement("li");
@@ -166,6 +197,8 @@ function addThoughts(sessions, first) {
     if (it.type === "text") body.innerHTML = miniMarkdown(it.text.slice(0, 1600));
     else body.textContent = it.type === "think" ? it.text.slice(0, 1200) : it.text;
     li.append(time, src, body);
+    li.dataset.agent = it.agent || "";
+    li.hidden = !feedShown(li);
     prependFeed(list, li, first);
   }
   while (list.children.length > 400) list.lastChild.remove();

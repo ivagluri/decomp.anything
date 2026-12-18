@@ -796,3 +796,7 @@ a.ghost, a.primary { text-decoration: none; }
 .st.documented { color: var(--doc); background: var(--doc-bg); }
 .badge.documented { color: var(--doc); background: var(--doc-bg); }
 .feed-doc { color: var(--doc); }
+
+/* Activity: one agent at a time (app_feeds.js renderFeedFilter) */
+.feed-filter { margin-bottom: 12px; }
+.feed-filter:empty { display: none; }
