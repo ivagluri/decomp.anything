@@ -20,6 +20,8 @@ from .serverctx import (
     ServerContext,
 )
 
+QUIT_WAIT = 600  # seconds a quit that waits gives helpers to finish what they hold, before stopping the rest
+
 
 def register(ctx: ServerContext) -> None:
     updater = ctx.updater
@@ -87,17 +89,34 @@ def register(ctx: ServerContext) -> None:
                 pass
             time.sleep(300)
 
-    @mcp.custom_route("/api/quit", methods=["POST"])
+    @mcp.custom_route("/api/quit", methods=["GET", "POST"])
     async def api_quit(request: Request) -> Response:
-        if (bad := guard(request, write=True)):
+        """POST quits: now (every helper stopped where it is), or with {"when": "finished"} once each helper has
+        finished the function it holds (no new work is handed out; QUIT_WAIT at most). Either way the helpers that
+        were running resume next launch. GET: how a quit that waits is getting on."""
+        net = ctx.net
+        if (bad := guard(request, write=request.method != "GET")):
             return bad
+        if request.method == "GET":
+            return JSONResponse({"quitting": bool(net.quitting), "waiting_for": manager.busy(),
+                                 "seconds_left": max(0, round((net.quitting or 0) - time.time()))})
+        data = await body(request)
+        resume = manager.running()  # (helpers that finish by themselves drop off this list: put it back at the end)
 
         def bye():
+            while net.quitting and manager.busy() and time.time() < net.quitting:
+                time.sleep(1)
             manager.stop()
+            manager.persist(resume)
             manager.on_stop()
             time.sleep(0.5)
             os._exit(0)
+        if data.get("when") == "finished" and manager.busy():
+            net.quitting = time.time() + QUIT_WAIT
+            for p in net.store.all("SELECT slug FROM projects"):  # autopilot and the permuter lose nothing by stopping
+                net.stop_autopilot(p["slug"])
+                net.permuter.stop(p["slug"])
         threading.Thread(target=bye, daemon=True).start()
-        return JSONResponse({"ok": True})
+        return JSONResponse({"ok": True, "waiting_for": manager.busy() if net.quitting else 0})
 
     ctx.watch_updates = watch_updates  # build() starts it: it outlives every request

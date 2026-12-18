@@ -261,6 +261,11 @@ class Manager:
             if s.state in ("starting", "working", "waiting") and not s.stop.is_set()
         ]
 
+    def busy(self) -> int:
+        """Helpers still working (a quit that waits for them is waiting on these)."""
+        return sum(1 for s in self.sessions.values()
+                   if s.state in ("starting", "working", "waiting") and not s.stop.is_set())
+
     def stop(self, sid: str | None = None) -> None:
         """Stop one helper (for good) or all of them (the app is quitting: they resume next time)."""
         for s in list(self.sessions.values()):
@@ -364,6 +369,9 @@ class Manager:
             )
             twins.ordered.wait(120)
         while not s.stop.is_set():
+            if getattr(self.net, "quitting", None):  # the app quits once helpers finish: no new session
+                s.push("info", "finished: decomp.anything is quitting")
+                break
             limit, track = s.options.get("max_insns", 0), s.options.get("track") or ""
             if self._left(s.slug, limit, track=track) == 0:
                 s.push("info", "nothing left on the assembly track here 🎉" if track else
@@ -394,6 +402,9 @@ class Manager:
             except Exception as e:  # noqa: BLE001 keep the runner alive; show what happened
                 s.push("error", f"{type(e).__name__}: {e}")
                 ok = False
+            if getattr(self.net, "quitting", None) and not s.stop.is_set():  # it ended because there's no new work: not a failure
+                s.push("info", "finished: decomp.anything is quitting")
+                break
             if ok and not s.stop.is_set() and self._progress(agent.id) == before:
                 s.error = "the session ended without compiling anything (check the agent's output)"
                 s.push("error", s.error)
@@ -810,6 +821,8 @@ class Manager:
                             return True
                         messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
                         grown += _tokens(result)
+                    if getattr(self.net, "quitting", None) and not tools.held(self.net, agent):
+                        return True  # what it held is matched, noted or released: the app is quitting
                     if (why := restart_due(s.options, len(messages), grown, window)) is None:
                         continue
                     idle = nudge and self._progress(agent.id) == before

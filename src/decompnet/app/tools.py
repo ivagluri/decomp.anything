@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -278,11 +279,24 @@ def _project_info(net: RomNetwork, slug: str) -> str:
 
 
 # name -> handler(net, agent, slug, **args); every handler returns text for the model
+QUITTING = "Not now: decomp.anything is quitting once its helpers finish what they're working on."
+
+
+def held(net: RomNetwork, agent: Agent) -> int:
+    """How many functions this agent has claimed and not yet matched, released or let expire."""
+    return net.store.must_one("SELECT COUNT(*) AS n FROM claims WHERE agent_id=? AND expires_at>?",
+                              agent.id, time.time())["n"]
+
+
 def _claim(net: RomNetwork, agent: Agent, slug: str, function: str, strategy: str, count: int = 1,
            track: str = "") -> str:
     """A claim; one asked for that's matched, hand-written assembly or someone else's is the next free function
     instead (an agent asking for those has nothing better to do than the next one, and is told why). count > 1: a
     batch of small ones."""
+    if getattr(net, "quitting", None):  # the app quits once helpers finish what they hold: no new work
+        return QUITTING + (" You hold nothing now: end your session." if not held(net, agent) else
+                           " Finish the function you hold first: compile_and_diff it, or add_note what you found and "
+                           "release_function.")
     strategy = strategy or ("finish" if net.fork_slug(slug) else "easiest")
     track = (track or net.tracks.get(agent.id, "")).strip().lower()  # (a helper started on a track claims on it)
     if track:

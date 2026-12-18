@@ -665,10 +665,41 @@ async function showUpdating(target = "app") {
 }
 $("navUpdate").onclick = () => (updateInfo?.available ? offerUpdate() : updateInfo?.rea?.available ? offerReaUpdate() : checkUpdate(true, true));
 
-$("quitBtn").onclick = async () => {
-  if (!confirm("Quit decomp.anything? Running agents stop.")) return;
-  await api("/api/quit", { method: "POST" }).catch(() => {});
+/* Quit: now (helpers stop where they are), or once each helper has finished the function it holds. Either way the
+   helpers resume the next time decomp.anything starts. */
+const stoppedPage = () => {
   document.body.innerHTML = `<main class="view"><p class="muted">decomp.anything has stopped. You can close this tab.</p></main>`;
+};
+async function quitApp(when) {
+  await api("/api/quit", { method: "POST", body: when ? { when } : {} }).catch(() => {});
+  if (when !== "finished") return stoppedPage();
+  document.body.innerHTML = `<main class="view"><p class="muted" id="quitWait">Waiting for the helpers to finish…</p></main>`;
+  const poll = async () => {
+    let st;
+    try { st = await api("/api/quit"); } catch { return stoppedPage(); }  // gone: it has quit
+    const n = st.waiting_for || 0, mins = Math.ceil((st.seconds_left || 0) / 60);
+    $("quitWait").textContent = n ? `Waiting for ${n} helper${n === 1 ? "" : "s"} to finish the function they're on `
+      + `(at most ${mins} more minute${mins === 1 ? "" : "s"}), then decomp.anything quits.` : "Quitting…";
+    setTimeout(poll, 2000);
+  };
+  poll();
+}
+$("quitBtn").onclick = async () => {
+  const st = await api("/api/quit").catch(() => ({}));
+  const n = st.waiting_for || 0;
+  if (!n) {
+    if (confirm("Quit decomp.anything?")) quitApp();
+    return;
+  }
+  const body = dialog("Quit decomp.anything", `<p>${n} helper${n === 1 ? " is" : "s are"} working.</p>
+    <p class="muted small"><b>When they finish</b>: no new functions are handed out; each helper finishes the one it
+    holds (a match, a note or a release) and stops, then decomp.anything quits (at most 10 minutes).
+    <b>Now</b>: they stop where they are. Either way they resume the next time decomp.anything starts.</p>
+    <div class="row"><button class="primary" type="button" data-quit="finished">Quit when they finish</button>
+    <button class="ghost" type="button" data-quit="now">Quit now</button></div>`);
+  body.querySelectorAll("[data-quit]").forEach((b) => {
+    b.onclick = () => { closeDialog(); quitApp(b.dataset.quit === "finished" ? "finished" : ""); };
+  });
 };
 
 loadNav();

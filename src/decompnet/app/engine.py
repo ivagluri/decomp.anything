@@ -155,6 +155,9 @@ class RomNetwork(
         self.forks = ForkEngine(self)
         self.twins = Twins(self)
         self.permuter = Permuter(self)
+        # when the app is quitting once helpers finish what they hold (Quit ▸ when helpers finish): the deadline,
+        # after which the rest are stopped. Meanwhile claim_function hands out no new work.
+        self.quitting: float | None = None
         self._rebase_roots()
 
     def _rebase_roots(self) -> None:
