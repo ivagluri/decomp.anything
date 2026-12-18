@@ -282,8 +282,10 @@ function renderAgentsPage() {
       ${e.id ? `<div class="ar-head"><b>${esc(e.name)}</b><span class="muted small mono">${esc(e.model)} · ${esc(hostOf(e.base_url))}</span></div>` : `<div class="ar-head"><b>A new endpoint</b></div>`}
       <div class="lz-fields">${endpointFields(e)}</div>
       <div class="row"><button class="primary small-btn" data-save type="button">${e.id ? "Save" : "Add"}</button>
+        ${e.id ? '<button class="ghost small-btn" data-test type="button">Test connection</button>' : ""}
         ${e.has_key ? `<button class="ghost small-btn" data-forget type="button">Forget the key</button>` : ""}
-        ${e.id ? `<button class="ghost small-btn danger" data-remove type="button">Remove</button>` : eps.length ? `<button class="ghost small-btn" data-cancel type="button">Cancel</button>` : ""}</div></div>`;
+        ${e.id ? `<button class="ghost small-btn danger" data-remove type="button">Remove</button>` : eps.length ? `<button class="ghost small-btn" data-cancel type="button">Cancel</button>` : ""}</div>
+      ${e.id ? '<div class="small" role="status" data-result>Testing sends a short chat request without project data. Provider charges may apply.</div>' : ""}</div>`;
   $("apiBox").innerHTML = `<p class="muted small">Any OpenAI-compatible API runs through decomp.anything's built-in agent loop: DeepSeek, OpenRouter, OpenAI, or models on your own machines with llama.cpp, Ollama or LM Studio. Save one endpoint per machine or provider: when you start agents you tick the ones to use, and the sessions are spread across them. Each key stays on this computer and is only sent to its own endpoint.</p>
     ${eps.map(card).join("")}
     <div id="epNew" ${eps.length && !S.addingEndpoint ? "hidden" : ""}>${card({ provider: "custom" })}</div>
@@ -301,6 +303,24 @@ function renderAgentsPage() {
   $("apiBox").querySelectorAll(".ep-card").forEach((c) => {
     const id = c.dataset.id;
     c.querySelector("[data-save]").onclick = () => post({ endpoint: endpointData(c, id) }, id ? "Saved." : "Added. Tick it when you start agents (“API key”).");
+    if (id) {
+      const test = c.querySelector("[data-test]"), result = c.querySelector("[data-result]");
+      let edited = false;
+      c.addEventListener("input", () => {
+        edited = test.disabled = true;
+        result.textContent = "Save changes before testing.";
+      });
+      test.onclick = async () => {
+        test.disabled = true;
+        result.textContent = "Waiting for the saved model…";
+        try {
+          const r = await api("/api/agents/test", { method: "POST", body: { id } });
+          if (!edited) result.textContent = r.message;
+        } catch (e) {
+          if (!edited) result.textContent = e.message;
+        } finally { test.disabled = edited; }
+      };
+    }
     const forget = c.querySelector("[data-forget]"), remove = c.querySelector("[data-remove]"), cancel = c.querySelector("[data-cancel]");
     if (forget) forget.onclick = () => post({ endpoint: { id, clear_key: true } }, "The key is gone from this computer.");
     if (remove) remove.onclick = () => post({ remove_endpoint: id }, "Removed.");

@@ -699,9 +699,7 @@ class Manager:
         model = s.options.get("model") or ""
         if not base or not model:
             raise RuntimeError("set the API address and model first")
-        headers = {"Content-Type": "application/json"}
-        if s.options.get("api_key"):
-            headers["Authorization"] = f"Bearer {s.options['api_key']}"
+        headers = _api_headers(s.options)
         try:
             analysis = self.net.is_analysis(self.net.project_row(s.slug))
         except NetworkError:
@@ -841,6 +839,51 @@ def fit(messages: list[dict], budget: int, *, trim_latest_tools: bool = False) -
             if total <= budget:
                 break
     return total
+
+
+def _api_headers(options: dict) -> dict[str, str]:
+    headers = {"Content-Type": "application/json"}
+    if options.get("api_key"):
+        headers["Authorization"] = f"Bearer {options['api_key']}"
+    return headers
+
+
+def check_endpoint(entry: dict) -> str:
+    """Probe the saved chat route with a fixed prompt. Never echo a response body or credentials."""
+    base = entry["base_url"].rstrip("/")
+    if not entry["model"]:
+        raise ValueError("Enter a model name and save it first.")
+    try:
+        url = httpx.URL(base)
+        if url.scheme not in ("http", "https") or not url.host or url.userinfo or url.query or url.fragment:
+            raise ValueError("Use a full base URL such as http://192.168.1.10:8080/v1 and save it first.")
+        response = httpx.post(
+            f"{base}/chat/completions", headers=_api_headers(entry), follow_redirects=False,
+            timeout=httpx.Timeout(30, connect=5),
+            json={"model": entry["model"], "messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 8},
+        )
+    except httpx.TimeoutException:
+        raise ValueError("Timed out. Check the host and port, or retry when the model is ready.") from None
+    except (httpx.InvalidURL, httpx.UnsupportedProtocol, UnicodeError, httpx.LocalProtocolError):
+        raise ValueError("Check the saved URL and API key format.") from None
+    except httpx.HTTPError:
+        raise ValueError("Could not connect. Check the host, port, HTTP or HTTPS, and server listen address.") from None
+    status = response.status_code
+    if status != 200:
+        hint = {
+            401: "Check the saved API key.", 403: "Check the API key and model permissions.",
+            404: "Check the model name and base path. llama.cpp usually needs /v1.",
+            429: "The server is busy or rate limited. Retry later.",
+            503: "The model may still be loading. Retry later.",
+        }.get(status, "Check the model name and OpenAI-compatible chat settings.")
+        raise ValueError(f"HTTP {status}. {hint}")
+    try:
+        message = response.json()["choices"][0]["message"]
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            raise ValueError
+    except (ValueError, IndexError, TypeError, KeyError):
+        raise ValueError("The server answered without a chat completion. Check the base URL and /v1 path.") from None
+    return "Connected. The server accepted a chat request for the saved model."
 
 
 def _request_or_stop(stop: threading.Event, client, method: str, url: str, **kwargs):

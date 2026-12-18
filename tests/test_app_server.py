@@ -364,3 +364,44 @@ def test_fit_keeps_the_task_and_the_latest_exchange():
     assert msgs[0]["content"] == "rules " * 100 and msgs[1]["content"] == "task " * 100
     assert msgs[-1]["content"] == "assembly 5 " * 400  # the latest result, whole
     assert "trimmed" in msgs[3]["content"]
+
+
+def test_saved_endpoint_probe(app, monkeypatch):
+    client, _, _ = app
+    headers = {"X-Decomp": "1"}
+    entry = {"provider": "llamacpp", "base_url": "http://box:8081/v1/", "api_key": "demo-key", "model": "demo"}
+    saved = client.post("/api/settings", json={"endpoint": entry}, headers=headers).json()["endpoints"][-1]
+    path = "/api/agents/test"
+    data = {"id": saved["id"], "base_url": "http://wrong", "model": "wrong"}
+    assert client.post(path, json=data).status_code == 403
+    assert client.post(path, headers=headers, json={"id": "unknown"}).status_code == 400
+
+    def post(url, **kwargs):
+        assert url == "http://box:8081/v1/chat/completions"
+        assert kwargs["headers"]["Authorization"] == "Bearer demo-key"
+        assert kwargs["follow_redirects"] is False
+        assert kwargs["json"] == {"model": "demo", "messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 8}
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "demo-key"}}]})
+
+    monkeypatch.setattr(httpx, "post", post)
+    result = client.post(path, headers=headers, json=data)
+    assert result.status_code == 200 and "Connected" in result.text and "demo-key" not in result.text
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: httpx.Response(401, text="demo-key"))
+    result = client.post(path, headers=headers, json=data)
+    assert result.status_code == 400 and "API key" in result.text and "demo-key" not in result.text
+
+
+def test_endpoint_probe_errors(monkeypatch):
+    entry = {"model": "demo", "base_url": "http://box:8081/v1"}
+    with pytest.raises(ValueError, match="full base URL"):
+        agents.check_endpoint(entry | {"base_url": "192.168.1.10"})
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: httpx.Response(200, text="<html>"))
+    with pytest.raises(ValueError, match="without a chat completion"):
+        agents.check_endpoint(entry)
+
+    def timeout(*a, **kw):
+        raise httpx.ReadTimeout("secret")
+
+    monkeypatch.setattr(httpx, "post", timeout)
+    with pytest.raises(ValueError, match="Timed out"):
+        agents.check_endpoint(entry)

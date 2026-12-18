@@ -83,6 +83,19 @@ def register(ctx: ServerContext) -> None:
             return {"kind": kind.id}
         return JSONResponse({"job": jobs.start("agent-install", work)})
 
+    @mcp.custom_route("/api/agents/test", methods=["POST"])
+    async def api_agents_test(request: Request) -> Response:
+        if (bad := guard(request, write=True)):
+            return bad
+        entry = settings.endpoint(str((await body(request)).get("id") or ""))
+        if not entry:
+            return fail(ValueError("Save the endpoint before testing it."))
+        try:
+            message = await anyio.to_thread.run_sync(agents.check_endpoint, entry)
+        except ValueError as e:
+            return fail(e)
+        return JSONResponse({"message": message})
+
     @mcp.custom_route("/api/agents/start", methods=["POST"])
     async def api_agents_start(request: Request) -> Response:
         if (bad := guard(request, write=True)):

@@ -25,7 +25,7 @@ The separate Swift app, PS1 and PS2 port runtimes, new 8-bit platform engines, a
 
 1. **Where work lives (implemented).** Show the project path and a labeled Open in Finder control in the header. List recent source files with modification times on the overview for projects that build from source. Use actual file timestamps, because an agent may try and revert several edits before a match. The match history remains the record of verified work.
 2. **Local model scheduling (implemented).** Adapt LeonardoLimaMH d0dcff91 and f3afca86 for independent helper priorities and size limits. Preserve the existing queue by default, named requests and room coordination. Keep settings on restart.
-3. **Connection feedback.** Surface the saved host, port and last connection failure. Add a deliberate endpoint test that verifies the selected model without sending a project's contents.
+3. **Connection feedback (implemented).** Agents & models shows the saved host and port. Test connection sends a short chat request for the saved model and displays the result inline. It sends no project data. This checks chat access only. Tool support and context capacity still depend on the server.
 4. **Platform integrations.** Compare the common 8-bit history first, then test each platform's import and rebuild before enabling it. Keep the Swift client and console port runtimes separate from the cross-platform backend.
 
 ## What would merge?
