@@ -241,6 +241,10 @@ def register(ctx: ServerContext) -> None:
             (lambda s, r, d: net.preview_compiler(s, str(d.get("toolchain", "")), d.get("flags") or None), ["POST"]),
         "/api/project/recheck": (lambda s, r, d: net.recheck_project(s), ["POST"]),
         "/api/boundaries/repair": (lambda s, r, d: net.repair_boundaries(s), ["POST"]),
+        # Master System / Game Gear: the cartridge mapping (GET: what's declared and the mapper evidence; POST: declare it)
+        "/api/sms/profile": (lambda s, r, d: net.sms.inspect(s) if r.method == "GET" else
+                             net.sms.configure(s, str(d.get("mapper") or ""), str(d.get("variant") or ""),
+                                               str(d.get("reason") or "")), ["GET", "POST"]),
         # the assembly track: a person's look at a documented routine picked for review (right, or sent back with why)
         "/api/documented/review": (lambda s, r, d: net.review_documented(s, str(d.get("function", "")), d.get("ok") is True,
                                                                           str(d.get("note", ""))), ["POST"]),

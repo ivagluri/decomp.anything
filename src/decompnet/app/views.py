@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .. import hostenv, scoring, toolchains, tracefile
 from ..network import NetworkError
-from ..rom import buildinfo, detect, pe
+from ..rom import buildinfo, detect, pe, sms_profile
 from .asmtrack import ASM_ARCHS
 from .platform import (
     PLATFORM_COMPILERS,
@@ -290,6 +290,7 @@ class ViewsMixin:
             "matched_bytes": agg["matched_bytes"] or 0, "attempts": agg["attempts"] or 0, "library": lib,
             "unmatchable": retired,
             "documented": doc["n"], "documented_bytes": doc["b"], "mapped": self.mapped(proj),
+            "sms_profile": sms_profile.describe(cfg),  # Master System / Game Gear: the declared cartridge mapping
             "traced": agg["traced"] or 0, "hits": agg["hits"] or 0,
             "data": self.store.one("SELECT COUNT(*) AS n FROM symbols WHERE project_id=? AND kind!='func'",
                                     proj["id"])["n"],
@@ -301,7 +302,7 @@ class ViewsMixin:
                                "reconstructed": agg["reconstructed"] or 0,
                                "pending": max(0, (agg["total"] or 0) - (agg["matched"] or 0)
                                               - (agg["reconstructed"] or 0))},
-            "exportable": cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", "gb", "gbc", "nes", *X86_PLATFORMS),
+            "exportable": cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", "gb", "gbc", "nes", "sms", "gg", *X86_PLATFORMS),
             "debug": cfg.get("debug"),
             "binary": cfg.get("rom", {}).get("program") if cfg.get("platform") in X86_PLATFORMS else None,
             # what REA added to this project (an import or Re-check): the memory map, and what it reported

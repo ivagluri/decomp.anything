@@ -72,7 +72,7 @@ def test_a_split_page_still_boots(tmp_path):
     static = _split_page(tmp_path, ["app.js", "app_home.js", "app_map.js"])
     result = _smoke(static)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "4 script(s) loaded (app.js, app_home.js, app_map.js, console.js)" in result.stdout
+    assert "5 script(s) loaded (sms-profile.js, app.js, app_home.js, app_map.js, console.js)" in result.stdout
 
 
 def test_a_misordered_split_is_caught(tmp_path):

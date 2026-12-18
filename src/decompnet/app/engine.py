@@ -125,6 +125,9 @@ class RomNetwork(
         # same-entry race between two tabs without a per-entry lock map.
         self._extract_lock = threading.Lock()
         self.links: dict = {}  # slug -> collab.Link, for projects joined from a friend's room
+        from .sms_projects import SMSProjects
+
+        self.sms = SMSProjects(self)  # Master System / Game Gear cartridge profiles and their source gate
         self.tracks: dict[int, str] = {}  # agent id -> the track a helper was started on ("asm": app/asmtrack.py)
         self.rooms: dict = {}  # slug -> collab.Room, for projects this computer shares
         self._remote_ids: dict[str, int] = {}
@@ -697,6 +700,10 @@ class RomNetwork(
             from ..rom.export_nes import export_nes
 
             export = export_nes
+        elif platform in ("sms", "gg"):
+            from ..rom.export_sms import export_sms
+
+            export = export_sms
         elif platform in BANKED_PLATFORMS:
             from ..rom.export_gb import export_gb
 

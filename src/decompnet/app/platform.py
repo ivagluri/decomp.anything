@@ -19,7 +19,8 @@ DEFAULT_TOOLCHAIN = {"KMC": "gcc-2.7.2-kmc", "IDO": "ido-7.1", "PSYQ": "gcc-2.7.
 # of project as decomp.dev's, linked file by file as it's finished; N64: tested on real games, rebuilt byte for byte).
 # beta: works and is tested on homemade games, less so on real ones yet.
 PLATFORM_STATUS = {"gc": "recommended", "wii": "recommended", "n64": "recommended",
-                   "psx": "beta", "ps2": "beta", "gba": "beta", "gb": "beta", "gbc": "beta", "nes": "beta", "nds": "beta",
+                   "psx": "beta", "ps2": "beta", "gba": "beta", "gb": "beta", "gbc": "beta", "nes": "beta", "sms": "beta",
+                   "gg": "beta", "nds": "beta",
                    "windows": "beta", "linux": "beta"}
 
 # PC programs: split from the executable itself (pe.py, elfexe.py) and judged by the x86 matcher.
@@ -145,7 +146,8 @@ LINUX_NOTE = """
 BATCH_INSNS = 64
 
 PLATFORM_COMPILERS = {"n64": ["gcc-2.7.2-kmc", "ido-7.1", "ido-5.3"], "psx": ["gcc-2.7.2-psx", "gcc-2.8.1-psx"],
-                      "ps2": ["ee-gcc-2.96"], "gba": ["agbcc"], "gb": ["gbdk-2020"], "gbc": ["gbdk-2020"], "nes": ["gbdk-2020"],
+                      "ps2": ["ee-gcc-2.96"], "gba": ["agbcc"], "gb": ["gbdk-2020"], "gbc": ["gbdk-2020"],
+                      "nes": ["gbdk-2020"], "sms": ["gbdk-2020"], "gg": ["gbdk-2020"],
                       "windows": ["mingw-x86_64", "mingw-x86", "mingwxx-x86_64", "mingwxx-x86",
                                   "clang-cl-x86_64", "clang-cl-x86", "clang-clxx-x86_64", "clang-clxx-x86",
                                   "msvc-x86_64", "msvc-x86", "msvcxx-x86_64", "msvcxx-x86"],

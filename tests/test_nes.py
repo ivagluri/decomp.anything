@@ -23,8 +23,8 @@ def _page_identify(rom: bytes, filename: str) -> dict | None:
     """The drop zone's own reading of a file's first bytes (giveen keeps it in app_home.js)."""
     js = (Path(__file__).resolve().parent.parent / "src" / "decompnet" / "app" / "static" / "app_home.js").read_text(
         encoding="utf-8")
-    start = js.index("function identifyHead(head, file) {")
-    script = (f"function crc16() {{ return -1; }}\n{js[start:js.index(chr(10) + '}' + chr(10), start) + 3]}\n"
+    start, head_at = js.index("function identifySega("), js.index("function identifyHead(head, file) {")
+    script = (f"function crc16() {{ return -1; }}\n{js[start:js.index(chr(10) + '}' + chr(10), head_at) + 3]}\n"
               f"const head = new Uint8Array({json.dumps(list(rom[:0x9400]))});\n"
               f"console.log(JSON.stringify(identifyHead(head, {{ name: {json.dumps(filename)}, size: {len(rom)} }})));")
     return json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)

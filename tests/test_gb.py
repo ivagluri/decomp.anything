@@ -301,8 +301,8 @@ def test_the_page_recognises_a_dropped_game_boy_rom(tmp_path, cgb, platform):
     from pathlib import Path
 
     js = (Path(__file__).resolve().parent.parent / "src" / "decompnet" / "app" / "static" / "app_home.js").read_text(encoding="utf-8")
-    start = js.index("function identifyHead(head, file) {")  # giveen keeps the drop zone in app_home.js
-    fn = js[start:js.index("\n}\n", start) + 3]
+    start = js.index("function identifySega(")  # identifyHead calls it; giveen keeps the drop zone in app_home.js
+    fn = js[start:js.index("\n}\n", js.index("function identifyHead(head, file) {")) + 3]
     rom = make_rom(cgb=cgb)
     head = list(rom[:0x200])
     script = (f"function crc16() {{ return -1; }}\n{fn}\nconst head = new Uint8Array({json.dumps(head)});\n"

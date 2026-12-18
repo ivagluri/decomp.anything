@@ -51,6 +51,20 @@ def load_config(root: Path) -> dict:
         return tomllib.load(f)
 
 
+def compiler_settings(cfg: dict, unit: str | None = None) -> dict:
+    """A unit's compiler settings, its overrides applied, without changing the stored project configuration (the
+    Master System export records them). A different toolchain starts with its own command and default flags unless
+    the unit supplies them; other settings are inherited from the project."""
+    base = cfg["compiler"]
+    settings = {k: v for k, v in base.items() if k != "units"}
+    override = base.get("units", {}).get(unit, {}) if unit is not None else {}
+    if override.get("toolchain", settings.get("toolchain")) != settings.get("toolchain"):
+        settings.pop("cmd", None)
+        settings.pop("flags", None)
+    settings.update(override)
+    return settings
+
+
 def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
     """Build the sandboxed compile command for a project.
 

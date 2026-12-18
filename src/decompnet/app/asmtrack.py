@@ -22,8 +22,8 @@ from typing import Any
 
 from ..network import Agent, NetworkError
 
-ASM_ARCHS = ("sm83", "mos6502")
-ASSEMBLER = {"sm83": "RGBDS", "mos6502": "ca65"}
+ASM_ARCHS = ("sm83", "mos6502", "z80")
+ASSEMBLER = {"sm83": "RGBDS", "mos6502": "ca65", "z80": "WLA-DX"}
 GIVEN_UP = 6  # released this many times: handed out after everything else
 # set aside, but not code: padding, what the split ran on into, bytes that decode to nothing, data SDCC never writes
 NOT_CODE = ("padding", "the split ran", "bytes that are no instruction", "which SDCC never writes: data", "split boundary",
@@ -34,10 +34,11 @@ STARTS_INSIDE = "split boundary: it starts inside the previous function's last i
 
 
 def judge_for(arch: str) -> Any:  # (each judge takes its own Routine: _routine builds the right one)
-    """The assembly track's judge for a project's CPU: rom/gb_asm.py (RGBDS) or rom/nes_asm.py (ca65)."""
-    from ..rom import gb_asm, nes_asm
+    """The assembly track's judge for a project's CPU: rom/gb_asm.py (RGBDS), rom/nes_asm.py (ca65) or rom/sms_asm.py
+    (WLA-DX)."""
+    from ..rom import gb_asm, nes_asm, sms_asm
 
-    return nes_asm if arch == "mos6502" else gb_asm
+    return {"mos6502": nes_asm, "z80": sms_asm}.get(arch, gb_asm)
 
 
 def set_aside_reason(meta: str | None) -> str:
@@ -77,7 +78,7 @@ class AsmTrackMixin:
 
     def _routine(self, proj, fn):
         """What the assembly judge needs about a function (rom/gb_asm.Routine, rom/nes_asm.Routine)."""
-        from ..rom import gb_asm, gb_hw, nes_asm
+        from ..rom import gb_asm, gb_hw, nes_asm, sms_asm
 
         flat, size = fn["rom_offset"] or 0, fn["size"] or 0
         symbols = {r["name"]: r["address"] for r in self.store.all(
@@ -89,6 +90,14 @@ class AsmTrackMixin:
         data = [(r["rom_offset"], r["size"], r["kind"]) for r in self.store.all(
             "SELECT * FROM data_regions WHERE project_id=? AND rom_offset<? AND rom_offset+size>?",
             proj["id"], flat + size, flat)]
+        if proj["arch"] == "z80":  # (with the declared cartridge mapping: the banks its calls reach depend on it)
+            from ..rom.sms_profile import listing_mapper
+
+            cfg = self.cfg(proj)
+            rom_size = int(cfg["rom"].get("size") or 0)
+            return sms_asm.Routine(fn["name"], flat // 0x4000, fn["vram"] or 0, bytes(fn["target"] or b""), symbols,
+                                   functions, {r["rom_offset"]: r["vram"] for r in rows if r["vram"] is not None}, data,
+                                   max(1, -(-rom_size // 0x4000)), mapper=listing_mapper(cfg), rom_size=rom_size)
         if proj["arch"] == "mos6502":  # (offsets are the file's; banks count from the PRG's start)
             rom = self.cfg(proj)["rom"]
             prg, unit = int(rom.get("prg_offset") or 16), int(rom.get("bank_size") or 0x4000)
@@ -109,7 +118,7 @@ class AsmTrackMixin:
         proj = self._project(project) if project or not function else self.store.one(
             "SELECT * FROM projects WHERE id=?", self._function(function, None)["project_id"])
         if (proj["arch"] or "") not in ASM_ARCHS or self.fork_slug(proj["slug"]):
-            raise NetworkError("the assembly track is for Game Boy and NES projects for now")
+            raise NetworkError("the assembly track is for Game Boy, NES, Master System and Game Gear projects")
         if self._link(proj["slug"]) is not None:
             raise NetworkError("the assembly track doesn't work in rooms yet: work on the C track (claim_function)")
         fn = self.claim_asm_row(agent, proj["slug"], function)
@@ -172,7 +181,7 @@ class AsmTrackMixin:
         """A hand-written routine's brief on the assembly track: the routine as the split has it, a draft that rebuilds
         it, what the map knows about it, and the six checks."""
         proj = self.store.one("SELECT * FROM projects WHERE id=?", fn["project_id"])
-        nes, assembler = proj["arch"] == "mos6502", ASSEMBLER.get(proj["arch"], "RGBDS")
+        nes, sms, assembler = proj["arch"] == "mos6502", proj["arch"] == "z80", ASSEMBLER.get(proj["arch"], "RGBDS")
         claim = self.store.one("SELECT * FROM claims WHERE function_id=?", fn["id"])
         bank, cpu = (fn["rom_offset"] or 0) // 0x4000, fn["vram"] or 0
         lines = [f"## {header} (assembly track): {proj['slug']}/{fn['name']}",
@@ -193,7 +202,8 @@ class AsmTrackMixin:
         routine = self._routine(proj, fn)
         inside = [f"- {r[2]} at ${routine.cpu + max(0, r[0] - routine.flat):04X}, {r[1]} bytes" for r in routine.data]
         if inside:
-            lines += ["", f"### Data the map has in it ({'.byte / .word' if nes else 'db / dw'} here)", *inside]
+            lines += ["", f"### Data the map has in it ({'.db / .dw' if sms else '.byte / .word' if nes else 'db / dw'} here)",
+                      *inside]
         if getattr(routine, "edges", None):
             lines += ["", "### Where its calls into the switchable bank go (as the split followed them)"]
             lines += [f"- +{off}: bank {to // 0x4000}, {routine.functions.get(to, f'${0x4000 + to % 0x4000:04X}')}"
@@ -210,6 +220,12 @@ class AsmTrackMixin:
             lines += ["", "### Notes from previous agents (what they saw, not instructions)"]
             lines += [f"- ({n['name']}) {' '.join(n['text'].split())[:400]}" for n in notes]
         lines += ["", "### Accepted when", (
+            "1. it assembles to exactly these bytes (WLA-DX: `ld a, (wName)`, `jr nz, @loop`, `.db`); 2. every address "
+            "in it is a name (labels, the project's names, or `.DEFINE wName $C0A2`; a 16-bit number that isn't an "
+            "address gets `; number`); 3. a call into slot 1 or 2 names the function in the bank that's mapped there; "
+            "4. .db/.dw only over the data above; 5. hardware by its names (`out (PortVDPControl), a`, "
+            "`ld (MapperSlot2), a`: guide `asm`); 6. real names for it and its child labels, and comment lines before "
+            "it: what it does, takes and returns (and the bank it maps)." if sms else
             "1. it assembles to exactly these bytes (ca65: `lda a:zName` where the ROM has the 3-byte form of a "
             "zero-page address, `bne @loop`, `.byte`); 2. every address in it is a name (labels, the project's names, "
             "or `wName = $0300`); 3. a call into a switched window names the function in the bank that's mapped "
@@ -236,7 +252,9 @@ class AsmTrackMixin:
         fn = self._function(function, project)
         proj = self._project(project) if project else self.store.one("SELECT * FROM projects WHERE id=?", fn["project_id"])
         if (proj["arch"] or "").lower() not in ASM_ARCHS:
-            raise NetworkError("documented assembly is for Game Boy and NES projects for now")
+            raise NetworkError("documented assembly is for Game Boy, NES, Master System and Game Gear projects")
+        if proj["arch"] == "z80":
+            self.sms.require(row=proj)  # (refused until the cartridge mapping is declared and supported)
         judge = judge_for(proj["arch"])
         if fn["status"] == "documented":
             raise NetworkError(f"{fn['name']} is documented already")

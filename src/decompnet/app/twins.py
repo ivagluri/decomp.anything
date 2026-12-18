@@ -29,9 +29,9 @@ from typing import Any, Literal
 
 from .. import elfobj
 from ..elfobj import _MASKS, Reloc, mask_relocs
-from ..handwritten import mips_reason, mos6502_reason, ppc_reason, sm83_reason, sm83_routine
+from ..handwritten import mips_reason, mos6502_reason, ppc_reason, sm83_reason, sm83_routine, z80_reason
 from ..network import NetworkError
-from ..rom import nes, sm83
+from ..rom import nes, sm83, sms
 from ..rom.gb_mgbdis import MAX_FUNCTION
 from .asmtrack import CUT_SHORT, STARTS_INSIDE
 
@@ -400,7 +400,7 @@ class Twins:
         """ROM projects on MIPS (N64, PlayStation, PlayStation 2): mips_reason on each open function's code; on the
         Game Boy's SM83, sm83_reason (which also finds what the split took for a function: padding, data)."""
         arch = proj["arch"] or "mips"
-        if arch not in ("mips", "sm83", "mos6502"):
+        if arch not in ("mips", "sm83", "mos6502", "z80"):
             return 0
         platform, big = self.net.cfg(proj).get("platform", ""), bool(proj["big_endian"])
         marks, trims = [], []
@@ -420,7 +420,8 @@ class Twins:
             code = r["target"] or b""
             why = (sm83_reason(code, r["vram"] or 0, capped=(r["size"] or 0) >= MAX_FUNCTION) if arch == "sm83"
                    else mos6502_reason(code, r["vram"] or 0, capped=(r["size"] or 0) >= nes.MAX_FUNCTION)
-                   if arch == "mos6502" else mips_reason(code, big, platform))
+                   if arch == "mos6502" else z80_reason(code, r["vram"] or 0, capped=(r["size"] or 0) >= sms.MAX_FUNCTION)
+                   if arch == "z80" else mips_reason(code, big, platform))
             if why and arch == "sm83" and (n := sm83_routine(code, r["vram"] or 0)):
                 trims.append((r, n))  # the routine at its start is one SDCC could write: the function is that
                 continue
@@ -467,7 +468,7 @@ class Twins:
             return job
         if slug in self.net.links:  # a room member: the host's copy does this, and its matches come back here
             proj = self.net.project_row(slug)
-            if proj["arch"] in ("sm83", "mos6502") and not self.net.fork_slug(slug):
+            if proj["arch"] in ("sm83", "mos6502", "z80") and not self.net.fork_slug(slug):
                 # but a Game Boy function's end and what's set aside come from its bytes alone: the same here as on
                 # the host (every member's copy is the host's game), so this copy's functions end where its do
                 threading.Thread(target=self.set_aside_asm, args=(proj,), daemon=True, name=f"asm-{slug}").start()

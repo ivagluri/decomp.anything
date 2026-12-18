@@ -26,9 +26,7 @@ GAMES = {
 }
 
 
-@pytest.mark.parametrize("platform", [pytest.param(k, marks=pytest.mark.xfail(
-    strict=True, reason="the Master System lane is ported in a later step: FORK_REVIEW.md")) if k == "sms" else k
-    for k in GAMES])
+@pytest.mark.parametrize("platform", GAMES)
 def test_pieces_and_data_go_out_of_agents_way(tmp_path, platform):
     arch, base, functions = GAMES[platform]
     net = RomNetwork(tmp_path / "d.db", tmp_path)

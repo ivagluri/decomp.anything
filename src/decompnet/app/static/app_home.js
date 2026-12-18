@@ -96,7 +96,7 @@ function parseRom(buf) {
 
 /* What the user dropped, from its first bytes (nothing is uploaded until they confirm). */
 const PLATFORM_NAME = { n64: "Nintendo 64", psx: "PlayStation", ps2: "PlayStation 2", playstation: "PlayStation 1 or 2",
-  gc: "GameCube", wii: "Wii", gcwii: "GameCube or Wii", gba: "Game Boy Advance", gb: "Game Boy", gbc: "Game Boy Color", nes: "NES",
+  gc: "GameCube", wii: "Wii", gcwii: "GameCube or Wii", gba: "Game Boy Advance", gb: "Game Boy", gbc: "Game Boy Color", nes: "NES", sms: "Master System", gg: "Game Gear",
   nds: "Nintendo DS", windows: "Windows", linux: "Linux" };
 // PC programs are split like games, but they are not ROMs and their words are different.
 const PC_PLATFORMS = new Set(["windows", "linux", "binary"]);
@@ -120,6 +120,24 @@ function crc16(bytes, from, to) {
 }
 const MB = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KiB` : `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MiB`);
 
+/* Master System / Game Gear: "TMR SEGA" at the end of the first 8, 16 or 32 KiB (past a copier's 512-byte header),
+   its region nibble saying Game Gear (5-7) or Master System; with no header (`byName`), only the file's name decides.
+   The same reading the server makes (rom/sms.py). */
+function identifySega(head, file, stem, byName) {
+  const skip = file.size % 0x4000 === 0x200 ? 0x200 : 0;
+  const size = file.size - skip;
+  if (size < 0x2000 || size > 0x400000 || size % 0x2000) return null;
+  if (!byName) {
+    const off = size >= 0x8000 ? 0x7ff0 : size >= 0x4000 ? 0x3ff0 : 0x1ff0;  // the size decides the place
+    const at = skip + off;
+    if (size >= off + 0x10 && head.length >= at + 0x10 && String.fromCharCode(...head.slice(at, at + 8)) === "TMR SEGA") {
+      return { platform: (head[at + 0xf] >> 4) >= 5 ? "gg" : "sms", order: "cartridge", code: "", title: stem, size, header: true };
+    }
+    return null;
+  }
+  const ext = file.name.toLowerCase().match(/\.(sms|gg)$/);
+  return ext ? { platform: ext[1], order: "cartridge", code: "", title: stem, size, header: false } : null;
+}
 function identifyHead(head, file) {
   const dv = new DataView(head.buffer);
   const text = (a, b) => String.fromCharCode(...head.slice(a, b));
@@ -155,6 +173,8 @@ function identifyHead(head, file) {
       return { ...base, platform: color ? "gbc" : "gb", order: "cartridge", code: "", title, cgb: flag };
     }
   }
+  const sega = identifySega(head, file, stem, false);
+  if (sega) return { ...base, ...sega };
   if (head.length > 0xc0 && head[0xb2] === 0x96 && head[3] === 0xea) {  // GBA: fixed byte, header checksum, ARM branch
     let sum = 0;
     for (let i = 0xa0; i < 0xbd; i++) sum += head[i];
@@ -187,6 +207,8 @@ function identifyHead(head, file) {
     }
     if (ok && used) return { ...base, platform: "gc", order: "program (DOL)", entry };
   }
+  const named = identifySega(head, file, stem, true);  // no header: the file's name decides
+  if (named) return { ...base, ...named };
   return null;
 }
 
@@ -201,7 +223,7 @@ function notSupported(head, file) {
   if (["sfc", "smc"].includes(ext)) return "That's a Super Nintendo ROM. SNES games were written in assembly, not compiled from C, so there's no C source to match.";
   if (ext === "nes") return "That NES file has no iNES header (it should start with \"NES\" and a 0x1A byte), so decomp.anything can't tell how its banks are laid out. Dumps in the UNIF or FDS formats aren't supported yet.";
   if (["gb", "gbc"].includes(ext)) return "That Game Boy file's header doesn't check out (the Nintendo logo, the header checksum or the size), so it isn't a cartridge dump decomp.anything can read.";
-  if (["md", "gen", "sms", "gg", "pce"].includes(ext)) return "Games for that console were written in assembly, not compiled from C, so there's no C source to match.";
+  if (["md", "gen", "pce"].includes(ext)) return "Games for that console were written in assembly, not compiled from C, so there's no C source to match.";
   if (ext === "cue") return "That's the .cue sheet: pick the .bin file next to it (the track with the game's data, usually Track 1).";
   if (["7z", "rar"].includes(ext)) return "That's an archive format this app can't inventory yet: use a ZIP, or unpack it and drop the file inside.";
   if (ext === "apk") return "Android apps aren't supported yet.";

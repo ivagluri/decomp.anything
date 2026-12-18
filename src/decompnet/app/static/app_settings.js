@@ -6,6 +6,20 @@ async function renderProjectSettings() {
   const fork = ov.kind === "fork";
   const analysis = ov.kind === "analysis";
   $("compilerPanel").hidden = fork || analysis;
+  // Master System / Game Gear: the cartridge mapping, declared before any source is accepted
+  const smsProfile = $("smsProfilePanel"), profileSlug = S.slug;
+  smsProfile.hidden = !ov.sms_profile || fork || analysis || ov.room?.role === "guest";
+  if (!smsProfile.hidden) window.SMSProfileUI.render(smsProfile, ov.sms_profile, async (choice) => {
+    try {
+      if (S.slug !== profileSlug) return;
+      await api("/api/sms/profile", { method: "POST", body: { slug: profileSlug, ...choice } });
+      const overview = await api(`/api/project?slug=${encodeURIComponent(profileSlug)}`);
+      if (S.slug !== profileSlug) return;
+      S.ov = overview;
+      renderProjectSettings();
+      toast("Cartridge profile saved.");
+    } catch (e) { toast(esc(e.message), "err"); }
+  }, () => api(`/api/sms/profile?slug=${encodeURIComponent(profileSlug)}`));
   $("factsPanel").hidden = fork || analysis;
   $("boundaryPanel").hidden = fork || analysis || !["windows", "linux"].includes(ov.platform);
   $("debugPanel").hidden = fork || analysis;

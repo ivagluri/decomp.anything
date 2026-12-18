@@ -22,10 +22,11 @@ from .. import toolchains
 from ..network import NetworkError
 from ..rom.symbols import AUTO_NAME
 
-BANKED_PLATFORMS = ("gb", "gbc", "nes")
-BANKED_ARCHS = ("sm83", "mos6502")
-BANKED_TOOLS = {"sm83": ("gbdk-2020", "rgbds", "mgbdis"), "mos6502": ("gbdk-2020", "cc65")}
-LABELS = {"sm83": "Game Boy", "mos6502": "NES"}
+BANKED_PLATFORMS = ("gb", "gbc", "nes", "sms", "gg")
+BANKED_ARCHS = ("sm83", "mos6502", "z80")
+BANKED_TOOLS = {"sm83": ("gbdk-2020", "rgbds", "mgbdis"), "mos6502": ("gbdk-2020", "cc65"), "z80": ("gbdk-2020", "wla-dx")}
+LABELS = {"sm83": "Game Boy", "mos6502": "NES", "z80": "Master System / Game Gear"}
+ARCH_OF = {"gb": "sm83", "gbc": "sm83", "nes": "mos6502", "sms": "z80", "gg": "z80"}
 
 GB_NOTES = (
     "### Game Boy (SDCC via GBDK-2020)",
@@ -76,11 +77,33 @@ NES_NOTES = (
 )
 
 
-def lane(arch: str):
-    """The console lane that splits a banked project's ROM: rom/gb.py or rom/nes.py."""
-    from ..rom import gb, nes
+SMS_NOTES = (
+    "### Master System / Game Gear (SDCC via GBDK-2020, Z80)",
+    "- **Define the function with its own name** (e.g. `void func_000_0200(void) { }`): the compiled "
+    "object must contain the symbol the app is judging, or the compile is reported as an error.",
+    "- Calling convention (`sdcccall(1)`): the first byte argument arrives in A and the second in L; 16-bit "
+    "arguments arrive in HL and then DE (a 16-bit argument after a byte one is in DE); later ones go on the "
+    "stack. A byte result leaves in A, a 16-bit result in DE. Write C and let the target assembly tell you "
+    "which registers it used.",
+    "- I/O ports are `__sfr` variables: `__sfr __at(0xBF) VDP_CTRL;` then `VDP_CTRL = v;` compiles to "
+    "`out ($bf), a`, and reading one to `in a, ($be)`.",
+    "- An `rst` call with a byte after it: `void func_000_0028(void) __z88dk_shortcall(0x28, 0);` then `func_000_0028();` "
+    "builds to `rst $28` and the byte `0x00`.",
+    "- Absolute memory is a **volatile pointer**: `*(volatile u8 *)0xC000 = v;` compiles to `ld ($c000), a`. "
+    "The mapper registers at 0xFFFC-0xFFFF are written the same way.",
+    "- To call another function, declare it and call it by name (`void func_000_0100(void);` … "
+    "`func_000_0100();`) — the ROM's own address is substituted, so the call is byte-exact.",
+    "- SDCC turns a call in tail position into `jp`; if the target does `call … ; ret`, give the "
+    "call something to do afterwards (a following statement, or return a value).",
+    "- There is no m2c draft for Z80: the target assembly is the specification.",
+)
 
-    return nes if arch == "mos6502" else gb
+
+def lane(arch: str):
+    """The console lane that splits a banked project's ROM: rom/gb.py, rom/nes.py or rom/sms.py."""
+    from ..rom import gb, nes, sms
+
+    return nes if arch == "mos6502" else sms if arch == "z80" else gb
 
 
 def with_edges(meta: str | None, edges: dict | None) -> str | None:
@@ -93,13 +116,20 @@ def with_edges(meta: str | None, edges: dict | None) -> str | None:
     return json.dumps(m) if m else None
 
 
-def segments(info: dict) -> list[dict]:
+def segments(info: dict, report: dict | None = None) -> list[dict]:
     """One segment per bank, at the CPU address it runs at: the Game Boy's 16 KiB banks (bank 0 at 0x0000, the others
-    in the window), or the NES's as its mapper shows them at power-on (rom/nes.py)."""
-    from ..rom import gb, nes
+    in the window), the NES's as its mapper shows them at power-on (rom/nes.py), the Master System's as the lane
+    found the game maps them (`report["bank_base"]`), else where the bank is shown at power-on (rom/sms.py)."""
+    from ..rom import gb, nes, sms
 
     if info.get("platform") == "nes":
         return nes.segments(info)
+    if info.get("platform") in ("sms", "gg"):
+        bases = (report or {}).get("bank_base") or {}
+        return [{"name": f"bank{b:03d}", "rom_start": b * sms.BANK_SIZE,
+                 "rom_end": min((b + 1) * sms.BANK_SIZE, info["size"]),
+                 "vram": int(bases.get(b, bases.get(str(b), sms.segment_vram(b, info["size"]))))}
+                for b in range(max(1, -(-info["size"] // sms.BANK_SIZE)))]
     return [{"name": f"bank{b:03d}", "rom_start": b * gb.BANK_SIZE, "rom_end": min((b + 1) * gb.BANK_SIZE, info["size"]),
              "vram": 0 if b == 0 else 0x4000}
             for b in range(max(1, -(-info["size"] // gb.BANK_SIZE)))]
@@ -173,6 +203,26 @@ class BankedMixin:
             "functions opened")
         return True
 
+    def _hints(self, proj) -> dict:
+        """What a banked split takes from the project besides the ROM: the Master System's declared cartridge model
+        (its mapper) and console. (The fork's corrections and emulator coverage feed it too: not ported yet.)"""
+        hints: dict = {"entries": {}, "data": [], "tables": [], "table_cpus": {}, "inline": {}, "noreturn": set()}
+        cfg = self.cfg(proj)
+        if (cfg.get("arch") or "").lower() == "z80":
+            hints["mapper"] = self.sms.model(proj).kind
+            if cfg.get("platform") in ("sms", "gg"):
+                hints["platform"] = cfg["platform"]
+        return hints
+
+    def _lane(self, proj, arch: str | None = None):
+        """A banked project's addressing (rom/banked.Lane), the Master System's with its declared cartridge mapping."""
+        from ..rom import banked, sms_profile
+
+        cfg = self.cfg(proj)
+        arch = arch or (cfg.get("arch") or "").lower()
+        mapper = sms_profile.listing_mapper(cfg) if arch == "z80" else "sega"
+        return banked.Lane(arch, cfg.get("rom") or {}, mapper=mapper)
+
     @staticmethod
     def _store_regions(db, project_id: int, regions: list) -> None:
         """The stretches of a banked project's ROM its split found aren't code: (flat, size, kind, why) each."""
@@ -190,8 +240,8 @@ class BankedMixin:
         from ..rom import gb_build
 
         info = picked.info
-        arch = "mos6502" if picked.platform == "nes" else "sm83"
-        label = LABELS[arch]
+        arch = ARCH_OF[picked.platform]
+        label, sega = LABELS[arch], arch == "z80"
         self._ensure_tools(BANKED_TOOLS[arch], log)
         report: dict = {}
         fns = lane(arch).split(workdir / picked.filename, workdir, log=log, report=report)
@@ -206,17 +256,23 @@ class BankedMixin:
             "kind": "rom", "platform": info["platform"], "big_endian": False, "gp": 0, "arch": arch,
             "splitter": report.get("splitter", "built-in"),  # "built-in" is approximate for the Game Boy
             "rom": {**info, "file": picked.filename, "program": picked.filename},
-            "segments": segments(info),
+            "segments": segments(info, report),
             "compiler": compiler,
             "legal": {"basis": "personal-copy", "license": "personal use only",
                       "statement": "imported by the owner of this copy of the game, who confirmed it was legally obtained",
                       "confirmed_at": time.time()},
             "context": {"file": None},
         }
+        if sega:  # Master System / Game Gear: no source is accepted until the cartridge mapping is declared
+            from ..rom.sms_profile import initial
+
+            cfg["sms_profile"] = initial(cfg["rom"])
+            log("cartridge mapping is unresolved: the Sega-based listing is provisional until declared in Settings")
         approx = (" · approximate split (mgbdis and rgbds not installed)"
                   if arch == "sm83" and cfg["splitter"] == "built-in" else "")
-        mode = info["region"] if arch == "mos6502" else info["cgb"]["mode"]
-        status = "matched with SDCC/GBDK-2020" if matchable else "reading lane only (no C toolchain yet)"
+        mode = info["cgb"]["mode"] if arch == "sm83" else info["region"]
+        status = ("provisional Sega-based listing" if sega else "matched with SDCC/GBDK-2020" if matchable
+                  else "reading lane only (no C toolchain yet)")
         with self.store.tx() as db:
             pid = db.execute("INSERT INTO projects(slug,name,description,arch,big_endian,root,config) VALUES(?,?,?,?,?,?,?)",
                              (slug, info["title"],
@@ -231,7 +287,10 @@ class BankedMixin:
                        "VALUES(?,?,?,?,?,?,?)", (pid, 1, context_header, None, "basic types", time.time(), ""))
             self._store_regions(db, pid, report.get("regions") or [])
             self._event(db, pid, None, "import", f"{len(fns)} functions from {info['title']}")
-        if matchable:
+        if sega:
+            log(f"ready: {len(fns)} functions in a provisional listing. Declare the cartridge mapping in Settings "
+                "before accepting source.")
+        elif matchable:
             log(f"ready: {len(fns)} functions to decompile with SDCC/GBDK-2020 ({gb_build.TOOLCHAIN})")
         else:
             log(f"ready: {len(fns)} functions disassembled. The {label} C toolchain (GBDK-2020) is not installed, "
@@ -247,6 +306,12 @@ class BankedMixin:
         if not self.is_banked(proj):
             return super()._compile(proj, header, source)  # type: ignore[misc]
         from ..compiler import CompileResult
+
+        if proj["arch"] == "z80":  # (refused until the cartridge mapping is declared and supported)
+            try:
+                self.sms.require(row=proj)
+            except NetworkError as e:
+                return CompileResult(False, None, str(e))
         from ..rom import gb_build
 
         cfg = self.cfg(proj)
@@ -281,7 +346,7 @@ class BankedMixin:
         from ..rom import gb_hw
 
         text = fn["asm"] or ""
-        if proj["arch"] != "sm83":  # (the NES lane's listing is the function's own, with its names already)
+        if proj["arch"] != "sm83":  # (the NES and Master System lanes' listings are the function's own, names and all)
             return text
         if fn["target"] and _listed(text) != (fn["n_insns"] or 0):
             text = self._sm83_listing(proj, fn)
@@ -313,19 +378,21 @@ class BankedMixin:
         return "; the whole function, from its bytes\n" + "\n".join(tidy(line) for line in lines)
 
     def _banked_brief(self, fn, proj) -> list[str]:
+        if proj["arch"] == "z80":
+            return ["", *self.sms.brief(proj), *SMS_NOTES]
         return ["", *(NES_NOTES if proj["arch"] == "mos6502" else GB_NOTES)]
 
     # ------------------------------------------------------------------ split again
 
     def resplit_banked(self, slug: str, apply: bool = False, log=print) -> dict:
-        """Split a Game Boy or NES game again with this version's splitter, keeping the work done on it: a function whose
+        """Split a Game Boy, NES or Master System game again with this version's splitter, keeping the work done on it: a function whose
         start, address and bytes don't change keeps its row (name, status, attempts, notes); a matched function is
         never removed (new functions that would overlap it are left out); notes on a function that goes move to the
         new function that covers its start (else to the project). Without `apply`, only says what would change."""
         proj = self._project(slug)
         cfg = self.cfg(proj)
         if not self.is_banked(proj):
-            raise NetworkError("splitting again is for Game Boy and NES projects")
+            raise NetworkError("splitting again is for Game Boy, NES and Master System projects")
         if slug in self.links:
             raise NetworkError("a room member's copy follows its host's split: the host splits again")
         root = Path(proj["root"])
@@ -333,7 +400,7 @@ class BankedMixin:
         if not rom_path.is_file():
             raise NetworkError(f"the project's copy of the game ({cfg['rom']['file']}) isn't in its folder any more")
         report: dict = {}
-        fns = lane(proj["arch"]).split(rom_path, root, log=log, report=report)
+        fns = lane(proj["arch"]).split(rom_path, root, log=log, report=report, hints=self._hints(proj))
         old = self.store.all("SELECT * FROM functions WHERE project_id=?", proj["id"])
         by_off = {r["rom_offset"]: r for r in old if r["rom_offset"] is not None}
         kept, fresh = set(), []
@@ -358,7 +425,11 @@ class BankedMixin:
                "data_after": sum(r[1] for r in regions),
                "bytes_before": sum(r["size"] or 0 for r in old),
                "bytes_after": sum((r["size"] or 0) for r in old if r["id"] in kept or r["status"] == "matched")
-               + sum(f.size for f in fresh)}
+               + sum(f.size for f in fresh),
+               # what the split's analysis couldn't follow or stopped short on (the Master System lane says)
+               "analysis_exhausted": report.get("analysis_exhausted", []),
+               "analysis_unresolved": report.get("analysis_unresolved", []),
+               "analysis_limits": report.get("analysis_limits", {})}
         if not apply:
             return out
         spans = [(f.rom, f.rom + len(f.code), f) for f in fresh] + [
@@ -398,7 +469,7 @@ class BankedMixin:
                 fid = (new_ids.get(owner.rom) if hasattr(owner, "rom") else owner["id"]) if owner is not None else None
                 db.execute("UPDATE notes SET function_id=? WHERE function_id=?", (fid, r["id"]))
             self._store_regions(db, proj["id"], regions)
-            cfg["segments"] = segments(cfg["rom"])
+            cfg["segments"] = segments(cfg["rom"], report)
             cfg["splitter"] = report.get("splitter", cfg.get("splitter"))
             db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
             self._event(db, proj["id"], None, "split", f"split again: {out['kept']} functions unchanged, {out['added']} "

@@ -374,6 +374,19 @@ class CreationMixin:
             log(f"already imported as {slug}")
         return slug
 
+    def _remember_input(self, slug: str, info: dict) -> None:
+        """A Master System dump imported again (another dump of the same cartridge, a copier header in front): its
+        identity is kept with the project's, without replacing the project's frozen ROM metadata."""
+        from ..rom.sms_identity import merge_inputs
+
+        if (incoming := info.get("identity")) is None:
+            return
+
+        def change(cfg):
+            cfg["rom"]["identity"] = merge_inputs(cfg["rom"].get("identity"), incoming)
+
+        self._update_cfg(slug, change)
+
     def import_rom(self, data: bytes | Path, *, toolchain: str | None = None, flags: list[str] | None = None,
                    confirmed: bool = False, name: str = "", log=print) -> str:
         """Import a game the user owns (ROM bytes, or a file such as a disc image): split it, store every function
@@ -407,6 +420,8 @@ class CreationMixin:
         rom, info = picked.data, picked.info
         for p in self.store.all("SELECT slug, config FROM projects"):
             if json.loads(p["config"]).get("rom", {}).get("sha1") == info["sha1"]:
+                if picked.platform in ("sms", "gg"):
+                    self._remember_input(p["slug"], info)
                 return self._imported_already(p["slug"], log)
         base = _slugify(info["title"])
         slug, n = base, 2

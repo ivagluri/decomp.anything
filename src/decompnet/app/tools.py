@@ -42,6 +42,7 @@ GUIDES = {
     "agbcc": "matching Game Boy Advance code built with agbcc",
     "gb": "Game Boy and Game Boy Color: SM83, banked cartridges, GBDK-2020/SDCC matching",
     "nes": "NES: the 6502, iNES mappers and banks, SDCC 6502 matching",
+    "sms": "Master System / Game Gear: the Z80, cartridge mappers and banks, SDCC Z80 matching",
     "asm": "the assembly track (Game Boy, NES): documenting a hand-written routine in RGBDS or ca65 assembly, the six checks",
     "x86": "x86 and x86-64 (PC, Xbox, Linux): calling conventions, SEH, matching MSVC, GCC and Clang output",
     "aarch64": "AArch64 and Clang (Switch): registers, matching Clang output",
@@ -55,7 +56,7 @@ GUIDES = {
 PLATFORM_GUIDES = {
     "n64": ["mips"], "ps": ["mips", "psx"], "ps2": ["mips", "ps2"], "psp": ["mips"],
     "gc": ["ppc", "mwcc", "cpp"], "wii": ["ppc", "mwcc", "cpp"], "nds": ["arm", "mwcc"], "3ds": ["arm", "cpp"],
-    "gba": ["arm", "agbcc"], "gb": ["gb", "asm"], "gbc": ["gb", "asm"], "nes": ["nes", "asm"],
+    "gba": ["arm", "agbcc"], "gb": ["gb", "asm"], "gbc": ["gb", "asm"], "nes": ["nes", "asm"], "sms": ["sms", "asm"], "gg": ["sms", "asm"],
     "switch": ["aarch64", "cpp"], "win32": ["x86", "cpp"], "xbox": ["x86", "cpp"],
     "xbox360": ["ppc", "cpp"], "windows": ["x86", "cpp"], "linux": ["x86", "cpp"],
 }
@@ -66,11 +67,13 @@ ASM_WORDS = {
            "hardware": "hardware.inc's names"},
     "nes": {"console": "NES", "assembler": "ca65", "define": "wName = $0300",
             "hardware": "the nesdev register names (guide asm)"},
+    "sms": {"console": "Master System / Game Gear", "assembler": "WLA-DX", "define": ".DEFINE wName $C0A2",
+            "hardware": "the port and mapper names in guide asm"},
 }
 
 
 def asm_words(platform: str) -> dict:
-    return dict(ASM_WORDS["nes" if platform == "nes" else "gb"])
+    return dict(ASM_WORDS["nes" if platform == "nes" else "sms" if platform in ("sms", "gg") else "gb"])
 
 
 ASM_PROMPT = """\
