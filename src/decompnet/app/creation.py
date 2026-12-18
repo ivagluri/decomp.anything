@@ -29,6 +29,7 @@ from ..network import NetworkError
 from ..rom import buildinfo, debuginfo, detect, library, match, pe, split
 from ..rom.symbols import IDENT, Symbol, SymbolTable
 from . import analysis, sources
+from .banked import BANKED_PLATFORMS
 from .platform import (
     BASE_HEADER,
     DEFAULT_TOOLCHAIN,
@@ -413,6 +414,8 @@ class CreationMixin:
             f"{info['region']}), {size}, looks built with {info.get('build_label') or info['compiler_guess']}")
         if picked.platform == "gba":
             return self._import_gba(picked, slug, workdir, toolchain, flags, log)
+        if picked.platform in BANKED_PLATFORMS:
+            return self._import_banked(picked, slug, workdir, log, BASE_HEADER.format(title=info["title"]))
         if picked.platform in X86_PLATFORMS:
             return self._import_windows(picked, slug, workdir, toolchain, flags, log, source=source)
         if picked.overlays:

@@ -96,8 +96,8 @@ function parseRom(buf) {
 
 /* What the user dropped, from its first bytes (nothing is uploaded until they confirm). */
 const PLATFORM_NAME = { n64: "Nintendo 64", psx: "PlayStation", ps2: "PlayStation 2", playstation: "PlayStation 1 or 2",
-  gc: "GameCube", wii: "Wii", gcwii: "GameCube or Wii", gba: "Game Boy Advance", nds: "Nintendo DS",
-  windows: "Windows", linux: "Linux" };
+  gc: "GameCube", wii: "Wii", gcwii: "GameCube or Wii", gba: "Game Boy Advance", gb: "Game Boy", gbc: "Game Boy Color",
+  nds: "Nintendo DS", windows: "Windows", linux: "Linux" };
 // PC programs are split like games, but they are not ROMs and their words are different.
 const PC_PLATFORMS = new Set(["windows", "linux", "binary"]);
 const isNativeProject = (ov) => !!ov && !!(ov.binary || PC_PLATFORMS.has(ov.platform));
@@ -135,6 +135,19 @@ function identifyHead(head, file) {
     return null;  // a DOS program or a PE for another CPU: not something this app can split
   }
   if (text(0, 8) === "PS-X EXE") return { ...base, platform: "psx", order: "PS-X EXE", entry: dv.getUint32(0x10, true) };
+  // Game Boy / Game Boy Color: Nintendo logo at 0x104, header checksum over 0x134-0x14C, and a size
+  // that is a power-of-two number of 16 KiB banks. The same three checks the server makes (rom/gb.py).
+  if (head.length > 0x14d && head[0x104] === 0xce && head[0x105] === 0xed && head[0x106] === 0x66 && head[0x107] === 0x66) {
+    let sum = 0x19;
+    for (let i = 0x134; i < 0x14d; i++) sum += head[i];
+    const size = file.size;
+    if (((-sum) & 0xff) === head[0x14d] && size >= 0x8000 && size <= 0x800000 && (size & (size - 1)) === 0) {
+      const flag = head[0x143];
+      const color = (flag & 0x80) !== 0;
+      const title = (color ? ascii(0x134, 0x143) : ascii(0x134, 0x144)) || stem;
+      return { ...base, platform: color ? "gbc" : "gb", order: "cartridge", code: "", title, cgb: flag };
+    }
+  }
   if (head.length > 0xc0 && head[0xb2] === 0x96 && head[3] === 0xea) {  // GBA: fixed byte, header checksum, ARM branch
     let sum = 0;
     for (let i = 0xa0; i < 0xbd; i++) sum += head[i];

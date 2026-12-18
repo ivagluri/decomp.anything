@@ -14,8 +14,6 @@ import pytest
 from decompnet.rom import detect, gb, sm83
 from decompnet.rom.n64 import RomError
 
-APP_WIRING = pytest.mark.xfail(strict=True, reason="Game Boy import, brief and page wiring are not ported yet (FORK_REVIEW.md)")
-
 
 def make_rom(size: int = 0x8000, title: bytes = b"TESTGAME", cgb: int = 0x00, cart: int = 0x1B,
              size_code: int = 0x00, ram: int = 0x03, code: bytes = b"") -> bytes:
@@ -266,7 +264,6 @@ def test_split_reads_a_rom_file(tmp_path):
         gb.split(bad, tmp_path)
 
 
-@APP_WIRING
 def test_import_creates_a_readable_project(tmp_path):
     """End to end: a .gb file imports as a project with disassembled functions. Claimable when the
     pinned GBDK-2020 toolchain is installed (the matching lane is live); assembly-only when it isn't."""
@@ -294,7 +291,6 @@ def test_import_creates_a_readable_project(tmp_path):
 
 # ------------------------------------------------------------------ the page's own check of a dropped file
 
-@APP_WIRING
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 @pytest.mark.parametrize("cgb, platform", [(0x00, "gb"), (0x80, "gbc"), (0xC0, "gbc")])
 def test_the_page_recognises_a_dropped_game_boy_rom(tmp_path, cgb, platform):
@@ -304,9 +300,9 @@ def test_the_page_recognises_a_dropped_game_boy_rom(tmp_path, cgb, platform):
     import subprocess
     from pathlib import Path
 
-    js = (Path(__file__).resolve().parent.parent / "src" / "decompnet" / "app" / "static" / "app.js").read_text(encoding="utf-8")
-    start = js.index("function identifySega(")  # identifyHead calls it
-    fn = js[start:js.index("\n}\n", js.index("function identifyHead(head, file) {")) + 3]
+    js = (Path(__file__).resolve().parent.parent / "src" / "decompnet" / "app" / "static" / "app_home.js").read_text(encoding="utf-8")
+    start = js.index("function identifyHead(head, file) {")  # giveen keeps the drop zone in app_home.js
+    fn = js[start:js.index("\n}\n", start) + 3]
     rom = make_rom(cgb=cgb)
     head = list(rom[:0x200])
     script = (f"function crc16() {{ return -1; }}\n{fn}\nconst head = new Uint8Array({json.dumps(head)});\n"

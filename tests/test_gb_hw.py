@@ -4,11 +4,7 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from decompnet.rom import gb_hw
-
-APP_WIRING = pytest.mark.xfail(strict=True, reason="Game Boy import, brief and page wiring are not ported yet (FORK_REVIEW.md)")
 
 
 def test_registers_and_areas_come_from_hardware_inc():
@@ -37,7 +33,6 @@ def test_a_listing_names_its_registers():
     assert gb_hw.mapper_of("ROM only") == "mbc5"
 
 
-@APP_WIRING
 def test_a_brief_shows_the_names(tmp_path):
     from decompnet.app.engine import RomNetwork
 

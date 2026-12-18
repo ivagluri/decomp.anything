@@ -29,8 +29,9 @@ from typing import Any, Literal
 
 from .. import elfobj
 from ..elfobj import _MASKS, Reloc, mask_relocs
-from ..handwritten import mips_reason, ppc_reason
+from ..handwritten import mips_reason, ppc_reason, sm83_reason
 from ..network import NetworkError
+from ..rom.gb_mgbdis import MAX_FUNCTION
 
 log = logging.getLogger("decomp.wtf")
 IDENT = re.compile(r"^[A-Za-z_]\w*$")
@@ -394,13 +395,21 @@ class Twins:
         return n
 
     def _set_aside_rom_asm(self, proj) -> int:
-        """ROM projects on MIPS (N64, PlayStation, PlayStation 2): mips_reason on each open function's code."""
-        if (proj["arch"] or "mips") != "mips":
+        """ROM projects on MIPS (N64, PlayStation, PlayStation 2): mips_reason on each open function's code; on the
+        Game Boy's SM83, sm83_reason (which also finds what the split took for a function: padding, data)."""
+        arch = proj["arch"] or "mips"
+        if arch not in ("mips", "sm83"):
             return 0
         platform, big = self.net.cfg(proj).get("platform", ""), bool(proj["big_endian"])
         marks = []
-        for r in self.net.store.all("SELECT id, target, meta FROM functions WHERE project_id=? AND status='open'", proj["id"]):
-            if (why := mips_reason(r["target"] or b"", big, platform)):
+        for r in self.net.store.all("SELECT id, target, meta, vram, size FROM functions WHERE project_id=? AND status='open'",
+                                    proj["id"]):
+            if json.loads(r["meta"] or "{}").get("for_agents"):
+                continue  # a person gave it back to agents: no rule takes it again
+            code = r["target"] or b""
+            why = (sm83_reason(code, r["vram"] or 0, capped=(r["size"] or 0) >= MAX_FUNCTION) if arch == "sm83"
+                   else mips_reason(code, big, platform))
+            if why:
                 marks.append((json.dumps({**json.loads(r["meta"] or "{}"), "asm_code": why}), r["id"]))
         if marks:
             with self.net.store.tx() as db:

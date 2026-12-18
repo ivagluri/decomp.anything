@@ -296,7 +296,7 @@ class ViewsMixin:
                                "reconstructed": agg["reconstructed"] or 0,
                                "pending": max(0, (agg["total"] or 0) - (agg["matched"] or 0)
                                               - (agg["reconstructed"] or 0))},
-            "exportable": cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", *X86_PLATFORMS),
+            "exportable": cfg.get("platform", "n64") in ("n64", "psx", "ps2", "gba", "gb", "gbc", *X86_PLATFORMS),
             "debug": cfg.get("debug"),
             "binary": cfg.get("rom", {}).get("program") if cfg.get("platform") in X86_PLATFORMS else None,
             # what REA added to this project (an import or Re-check): the memory map, and what it reported

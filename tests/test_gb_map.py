@@ -12,8 +12,6 @@ import pytest
 from decompnet.rom import gb, gb_mgbdis, gb_trace
 from tests.test_gb import make_rom
 
-APP_WIRING = pytest.mark.xfail(strict=True, reason="Game Boy import, brief and page wiring are not ported yet (FORK_REVIEW.md)")
-
 needs_tools = pytest.mark.skipif(not gb_mgbdis.available(), reason="needs mgbdis and RGBDS")
 
 
@@ -284,7 +282,6 @@ def test_a_symbol_file_next_to_the_rom_comes_after_the_map(tmp_path):
 
 # ------------------------------------------------------------------ the project keeps the map
 
-@APP_WIRING
 @needs_tools
 def test_import_keeps_the_data_regions_and_splitting_again_reports_them(tmp_path):
     from decompnet.app.engine import RomNetwork
@@ -323,7 +320,6 @@ def test_routines_that_take_their_return_address_or_stop_are_set_aside_with_a_re
         bytes.fromhex("c5e1c9"), 0x400)  # push bc · pop hl: its own value, not the return address
 
 
-@APP_WIRING
 @needs_tools
 def test_splitting_again_keeps_the_names_matched_code_calls(tmp_path):
     """A function the new split doesn't have goes, but a matched function's C that calls it by name must still

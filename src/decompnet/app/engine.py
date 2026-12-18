@@ -39,6 +39,7 @@ from ..network import Agent, Network, NetworkError, _hash_token
 from ..rom import match, split
 from ..rom.symbols import ADDRESS, AUTO_TOKEN, Symbol, SymbolTable
 from .autopilot import AutopilotMixin
+from .banked import BANKED_PLATFORMS, BankedMixin
 from .contents import ContentsMixin
 from .creation import CreationMixin
 from .features import FeaturesMixin
@@ -83,6 +84,7 @@ def _stored(text: str | None, what: str, default: str = "{}"):
 
 
 class RomNetwork(
+    BankedMixin,
     CreationMixin,
     ContentsMixin,
     PrefillMixin,
@@ -334,6 +336,8 @@ class RomNetwork(
     def _target_obj(self, fn, proj):
         if not self.is_rom(proj):
             return super()._target_obj(fn, proj)
+        if self.is_banked(proj):
+            return self._banked_target_obj(fn, proj)
         if self.cfg(proj).get("platform") in X86_PLATFORMS:
             from ..rom import match_x86
 
@@ -345,6 +349,8 @@ class RomNetwork(
     def _evaluate(self, fn, proj, obj: bytes, symbols=None):
         if not self.is_rom(proj):
             return super()._evaluate(fn, proj, obj, symbols=symbols)
+        if self.is_banked(proj):  # compiled in absolute mode: the bytes compare directly, nothing to link
+            return self._banked_evaluate(fn, obj)
         syms = symbols if symbols is not None else self.symbols(proj["id"])
         if self.cfg(proj).get("platform") in X86_PLATFORMS:
             from ..rom import match_x86
@@ -384,6 +390,8 @@ class RomNetwork(
     def _asm_text(self, fn, proj) -> str:
         if not self.is_rom(proj):
             return super()._asm_text(fn, proj)
+        if self.is_banked(proj):
+            return self.rename_tokens(proj, self._banked_asm_text(fn, proj))
         return self.rename_tokens(proj, fn["asm"])
 
     @staticmethod
@@ -577,6 +585,8 @@ class RomNetwork(
             "Names: use the names shown here (or rename_symbol to give an address a real name). "
             "Your code is linked at this function's address and must reproduce the ROM bytes exactly.",
         ]
+        if self.is_banked(proj):  # nothing about SM83 is guessable from other platforms: the convention and idioms
+            lines = self._banked_brief(fn, proj) + lines
         return lines
 
     def _rom_ops(self, proj) -> dict[tuple[int, int], list[str]]:
@@ -677,7 +687,13 @@ class RomNetwork(
                 }
                 db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
             return res
-        export = export_gba if self.cfg(proj).get("platform") == "gba" else export_rom
+        platform = self.cfg(proj).get("platform")
+        if platform in BANKED_PLATFORMS:
+            from ..rom.export_gb import export_gb
+
+            export = export_gb
+        else:
+            export = export_gba if platform == "gba" else export_rom
         res = export(self, slug, Path(proj["root"]) / "source", log=log)
         with self.store.tx() as db:  # shown on the project page: what's in the tree and whether it rebuilds
             cfg = _stored(
@@ -690,6 +706,8 @@ class RomNetwork(
                 "matched": res.get("matched"),
                 "functions": res.get("functions"),
                 "fallback": len(res.get("fallback") or []),
+                "documented": res.get("documented"),
+                "left_out": len(res.get("left_out") or []),
             }
             db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
         return res

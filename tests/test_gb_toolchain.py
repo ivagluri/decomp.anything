@@ -14,8 +14,6 @@ from decompnet.elfobj import FunctionObj, extract_function
 from decompnet.rom import gb, gb_build, sm83
 from decompnet.rom.n64 import RomError
 
-APP_WIRING = pytest.mark.xfail(strict=True, reason="Game Boy import, brief and page wiring are not ported yet (FORK_REVIEW.md)")
-
 needs_toolchain = pytest.mark.skipif(not gb_build.available(),
                                      reason="the Game Boy C toolchain (gbdk-2020) is not installed")
 
@@ -100,7 +98,6 @@ def test_the_decoder_covers_the_instruction_set_scoring_will_see():
             assert text and ln >= 1
 
 
-@APP_WIRING
 @needs_toolchain
 def test_the_whole_app_path_matches_a_real_game_boy_function(tmp_path):
     """Import -> claim -> diff -> MATCH, through the same engine code the app runs, on a synthetic
@@ -140,7 +137,6 @@ def test_the_lane_refuses_a_candidate_that_does_not_define_the_function(tmp_path
     (bytes.fromhex("e0f2c9"), "typedef unsigned char u8;\nvoid {n}(u8 v) {{ *(volatile u8 *)0xFFF2 = v; }}\n",
      "an HRAM write: ldh ($ff00+$f2), a"),
 ])
-@APP_WIRING
 def test_real_game_shapes_match_through_the_app(tmp_path, code, c_source, what):
     """Non-trivial Game Boy code, not just stubs: the shapes the lane must reproduce are volatile
     register writes — the idiom the brief teaches — and they must match through the whole app path."""
