@@ -238,12 +238,21 @@ class Settings:
                 "launcher": _launcher(self.data.get("launcher") or {}), "recent_models": self.data.get("recent_models") or {}}
 
 
+# an endpoint's settings that may be unset: a session taking the endpoint as it is now drops its old copies first
+ENDPOINT_OPTIONAL = ("api_key", "context_tokens", "restart_mode", "restart_messages", "restart_percent", "nudge")
+
+
 def _session_options(entry: dict) -> dict:
     """What a built-in agent session needs from its endpoint."""
     out = {"endpoint": entry.get("id") or "", "provider": entry["provider"], "base_url": entry["base_url"],
            "model": entry["model"], "provider_name": entry["name"]}
-    return out | {k: entry[k] for k in ("api_key", "context_tokens", "restart_mode", "restart_messages", "restart_percent",
-                                        "nudge") if entry.get(k)}
+    return out | {k: entry[k] for k in ENDPOINT_OPTIONAL if entry.get(k)}
+
+
+def with_endpoint(options: dict, entry: dict) -> dict:
+    """`options` with its endpoint's settings as they are now: what was cleared since is cleared here too."""
+    kept = {k: v for k, v in options.items() if k not in ENDPOINT_OPTIONAL}
+    return kept | _session_options(entry)
 
 
 def restart(current: dict, data: dict) -> None:

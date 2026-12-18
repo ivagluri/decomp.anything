@@ -40,6 +40,7 @@ from .serverctx import (
     _tool_of,
     file_log,
     job_error,
+    with_endpoint,
 )
 
 # What the tests and tools import from here, and the app's own plumbing they are allowed to reach: everything else moved
@@ -60,6 +61,8 @@ def build(net: RomNetwork, home: Path, port: int, secret: str):
         settings.data["running_agents"] = running
         settings.save()
     manager.persist = remember
+    # a helper's next fresh conversation takes its endpoint as it is now (restart, nudge, context size, key)
+    manager.endpoint_now = lambda eid: settings.endpoint(eid)
 
     ctx = ServerContext(net, home, port, secret, manager, jobs, settings, console)
     ctx.build_id = updates.running_id()  # which code this process is: the checkout's HEAD, or the installed commit
@@ -79,8 +82,8 @@ def build(net: RomNetwork, home: Path, port: int, secret: str):
                     next((e for e in settings.endpoints() if e["base_url"] == options.get("base_url")), None))
                 if saved is None and options.get("endpoint"):
                     continue  # its endpoint was removed since
-                if saved is not None:  # as the endpoint is now, with its key
-                    options.update(_session_options(saved))
+                if saved is not None:  # as the endpoint is now, with its key (and without what was cleared since)
+                    options = with_endpoint(options, saved)
             manager.start(r["kind"], r["slug"], 1, options)
         except (NetworkError, ValueError, KeyError):
             continue

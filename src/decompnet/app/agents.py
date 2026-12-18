@@ -19,6 +19,7 @@ import re
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -159,6 +160,7 @@ class Manager:
         self._prep: dict[str, threading.Event] = {}  # slug -> giving its code source files before agents claim
         self.on_stop = lambda: None  # set by the server: close tunnels when the app quits
         self.persist = lambda running: None  # set by the server: remember helpers to resume after a restart
+        self.endpoint_now: Callable[[str], dict | None] = lambda eid: None  # set by the server: a saved endpoint now
 
     # -- control
 
@@ -730,6 +732,10 @@ class Manager:
         """The agent loop for any OpenAI-compatible API. The conversation is kept within the model's context
         (`context_tokens`, or what a local llama.cpp server says it has): older tool output is trimmed first, and
         when the server still says it's too long, trimmed harder and sent again."""
+        if s.options.get("endpoint") and (entry := self.endpoint_now(s.options["endpoint"])) is not None:
+            from .serverctx import with_endpoint
+
+            s.options = with_endpoint(s.options, entry)  # changed in Agents & models since: from this conversation on
         base = (s.options.get("base_url") or "").rstrip("/")
         model = s.options.get("model") or ""
         if not base or not model:

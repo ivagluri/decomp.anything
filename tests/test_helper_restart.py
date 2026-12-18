@@ -109,3 +109,22 @@ def test_endpoint_settings_validate_and_reach_the_session():
         serverctx.restart(current, {"restart_mode": "sometimes"})
     entry = agents.endpoint_entry({"provider": "custom", "base_url": "http://b/v1", "model": "m", **current})
     assert serverctx._session_options(entry)["restart_mode"] == "context"
+
+
+def test_a_cleared_setting_stays_cleared_when_the_endpoint_is_taken_again():
+    old = {"endpoint": "e1", "base_url": "http://b/v1", "model": "m", "nudge": True, "restart_percent": 60,
+           "restart_mode": "context", "track": "asm"}
+    entry = agents.endpoint_entry({"id": "e1", "provider": "custom", "base_url": "http://b/v1", "model": "m",
+                                   "restart_mode": "messages"})
+    now = serverctx.with_endpoint(old, entry)
+    assert "nudge" not in now and "restart_percent" not in now and now["restart_mode"] == "messages"
+    assert now["track"] == "asm"  # the launch's own choices stay
+
+
+def test_a_running_helpers_next_conversation_takes_the_endpoint_as_it_is_now(monkeypatch):
+    saved = {"id": "e1", "provider": "custom", "base_url": "https://example.test/v1", "model": "m",
+             "context_tokens": 4096, "restart_messages": 20, "nudge": True}
+    monkeypatch.setattr(FakeManager, "endpoint_now", lambda self, eid: agents.endpoint_entry(saved), raising=False)
+    sent, _feed, s = run(monkeypatch, {"endpoint": "e1", "restart_messages": 80}, reading(100))
+    assert s.options["restart_messages"] == 20 and s.options["nudge"] is True
+    assert any(req[-1]["content"] == agents.NUDGE for req in sent)  # the new settings were the ones used
