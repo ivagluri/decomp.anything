@@ -1,17 +1,19 @@
 /* ------------------------------------------------------------------ function list */
 const L = { q: "", filter: "all", sort: "i", dir: 1, limit: 200, rows: [] };
-const FILTERS = [["all", "All"], ["open", "To do"], ["working", "Working"], ["recon", "Reconstructed"], ["tried", "Tried"], ["matched", "Matched"], ["hot", "Coverage"], ["library", "Library"], ["unmatchable", "Retired"]];
-const fnState = (f) => (f.status === "matched" ? "matched" : f.status === "reconstructed" ? "recon" : f.status === "library" ? "library" : f.status === "asm" ? "asm" : f.status === "unmatchable" ? "unmatchable" : f.status === "working" ? "working" : f.best != null ? "tried" : "open");
-const STATE_RANK = { working: 0, recon: 1, tried: 2, open: 3, matched: 4, asm: 5, unmatchable: 6, library: 7 };
+const FILTERS = [["all", "All"], ["open", "To do"], ["working", "Working"], ["recon", "Reconstructed"], ["tried", "Tried"], ["matched", "Matched"], ["documented", "Documented"], ["hot", "Coverage"], ["library", "Library"], ["unmatchable", "Retired"], ["document", "To document"], ["lookover", "Look over"]];
+// The assembly track (Game Boy): "document" is a hand-written routine still to document, "lookover" a documented one picked for a person to read
+const inFilter = (f, k) => (k === "hot" ? (f.hits || 0) > 0 : k === "document" ? f.status === "asm" && !!f.track : k === "lookover" ? f.status === "documented" && !!f.sample : fnState(f) === k);
+const fnState = (f) => (f.status === "matched" ? "matched" : f.status === "documented" ? "documented" : f.status === "reconstructed" ? "recon" : f.status === "library" ? "library" : f.status === "asm" ? "asm" : f.status === "unmatchable" ? "unmatchable" : f.status === "working" ? "working" : f.best != null ? "tried" : "open");
+const STATE_RANK = { working: 0, recon: 1, tried: 2, open: 3, matched: 4, documented: 4, asm: 5, unmatchable: 6, library: 7 };
 
 function renderList() {
   if (!S.map.length || S.tab !== "functions") return;
   const analysis = S.ov && S.ov.kind === "analysis";
-  const counts = { all: S.map.length, open: 0, working: 0, recon: 0, tried: 0, matched: 0, asm: 0, library: 0, unmatchable: 0, hot: 0 };
-  for (const f of S.map) { counts[fnState(f)]++; if ((f.hits || 0) > 0) counts.hot++; }
-  $("fnFilter").innerHTML = FILTERS.map(([k, label]) => `<button type="button" role="radio" aria-checked="${L.filter === k}" class="${L.filter === k ? "on" : ""}" data-filter="${k}">${analysis && k === "matched" ? "Analyzed" : label}<span>${counts[k].toLocaleString()}</span></button>`).join("");
+  const counts = { all: S.map.length, open: 0, working: 0, recon: 0, tried: 0, matched: 0, documented: 0, asm: 0, library: 0, unmatchable: 0, hot: 0, document: 0, lookover: 0 };
+  for (const f of S.map) { counts[fnState(f)]++; if ((f.hits || 0) > 0) counts.hot++; if (inFilter(f, "document")) counts.document++; if (inFilter(f, "lookover")) counts.lookover++; }
+  $("fnFilter").innerHTML = FILTERS.filter(([k]) => !["documented", "document", "lookover"].includes(k) || counts[k] > 0 || L.filter === k).map(([k, label]) => `<button type="button" role="radio" aria-checked="${L.filter === k}" class="${L.filter === k ? "on" : ""}" data-filter="${k}">${analysis && k === "matched" ? "Analyzed" : label}<span>${counts[k].toLocaleString()}</span></button>`).join("");
   const q = L.q.trim().toLowerCase();
-  let rows = S.map.filter((f) => (L.filter === "all" || (L.filter === "hot" ? (f.hits || 0) > 0 : fnState(f) === L.filter))
+  let rows = S.map.filter((f) => (L.filter === "all" || inFilter(f, L.filter))
     && (!q || f.name.toLowerCase().includes(q) || hex8(f.vram).toLowerCase().includes(q) || (f.unit || "").toLowerCase().includes(q)));
   const key = {
     i: (f) => f.i, name: (f) => f.name.toLowerCase(), insns: (f) => f.insns, attempts: (f) => f.attempts || 0,
@@ -27,7 +29,7 @@ function renderList() {
   $("fnRows").innerHTML = shown.map((f, i) => {
     const st = fnState(f), p = pctOf(f.best, f.insns);
     const best = st === "matched" ? `<span class="ok">100%</span>` : p == null ? `<span class="dim">–</span>` : pctText(p);
-    const status = st === "matched" ? `<span class="st matched" title="${esc(f.matched_by ? "by " + f.matched_by : "")}">${analysis ? "analyzed" : "matched"}</span>` : st === "recon" ? `<span class="st recon" title="reconstructed by an agent: unverified, not a match">reconstructed</span>` : st === "library" ? `<span class="st" title="library/CRT code: not the program's own">${esc(f.library || "library")}</span>` : st === "asm" ? `<span class="st" title="hand-written assembly: no C compiles to it">assembly</span>` : st === "unmatchable" ? `<span class="st" title="retired: no C can reproduce it (see its notes)">retired</span>` : st === "working" ? `<span class="st working">${esc(f.agent || "working")}</span>`
+    const status = st === "matched" ? `<span class="st matched" title="${esc(f.matched_by ? "by " + f.matched_by : "")}">${analysis ? "analyzed" : "matched"}</span>` : st === "documented" ? `<span class="st documented" title="${f.sample ? "documented: picked for a person to look over" : "hand-written, documented in assembly that rebuilds it byte for byte"}">${f.sample ? "look over" : "documented"}</span>` : st === "recon" ? `<span class="st recon" title="reconstructed by an agent: unverified, not a match">reconstructed</span>` : st === "library" ? `<span class="st" title="library/CRT code: not the program's own">${esc(f.library || "library")}</span>` : st === "asm" ? `<span class="st" title="hand-written assembly: no C compiles to it">${f.track ? "to document" : "assembly"}</span>` : st === "unmatchable" ? `<span class="st" title="retired: no C can reproduce it (see its notes)">retired</span>` : st === "working" ? `<span class="st working">${esc(f.agent || "working")}</span>`
       : st === "tried" ? `<span class="st tried">tried</span>` : `<span class="st">${analysis ? "to do" : "to do"}</span>`;
     const where = analysis ? (f.vram ? hex8(f.vram) : ["artifact-entry", "recovered-source", "reconstruction"].includes(f.kind) ? "file" : "task")
       : fork ? esc(f.unit || "") : hex8(f.vram);

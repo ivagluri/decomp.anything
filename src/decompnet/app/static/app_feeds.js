@@ -14,6 +14,8 @@ function eventHtml(ev) {
   switch (ev.kind) {
     case "claim": return `${who} started ${fnLink(d)}`;
     case "match": return `<span class="ok">✓</span> ${who} matched ${fnLink(d)}`;
+    case "documented": return `<span class="feed-doc">✓</span> ${who} documented ${fnLink(d)}`;
+    case "reviewed": return `${who ? who + " " : ""}looked over ${fnLink(d)}`;
     case "analyze": return `<span class="ok">✓</span> ${who} analyzed ${fnLink(d)}`;
     case "task": return `${who ? who + " " : ""}added the task ${esc(d)}`;
     case "feature": return `${who ? who + " " : ""}traced the feature ${esc(d)}`;

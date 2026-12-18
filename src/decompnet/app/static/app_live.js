@@ -59,7 +59,7 @@ function renderSessions(sessions) {
     const live = ["starting", "working", "waiting"].includes(s.state);
     const b = board.get(s.agent);
     const facts = [s.model ? esc(s.model) : "default model", s.runs ? `session ${s.runs}` : "", b && b.matched ? `<b class="ok">${b.matched} matched</b>` : "", b ? plural(b.compiles, "compile") : "",
-      s.claim_order ? esc(CLAIM_ORDERS[s.claim_order]) : "", s.max_insns ? `≤ ${esc(s.max_insns)} instructions` : "",
+      s.track === "asm" ? "assembly track" : "", s.claim_order ? esc(CLAIM_ORDERS[s.claim_order]) : "", s.max_insns ? `≤ ${esc(s.max_insns)} instructions` : "",
       s.usd ? money(s.usd) : s.tokens ? `${(s.tokens / 1000).toFixed(0)}k tokens` : "", s.started_at ? `since ${clock(s.started_at).slice(0, 5)}` : ""].filter(Boolean);
     return `<div class="session"><div class="session-top"><span class="dot ${dot}"></span><b>${esc(s.label)}</b>
         <span class="state ${s.state === "error" ? "err" : ""}">${esc(STATE_TEXT[s.state] || s.state)}</span>
@@ -177,7 +177,10 @@ function renderLauncher(box, compact = false) {
   const old = box.dataset.slug === S.slug ? box.querySelector("[data-selection]") : null;
   const order = old?.querySelector("select").value || "", limit = old?.querySelector("input").value || "";
   box.dataset.slug = S.slug;
-  const selection = matching ? `<details data-selection ${old?.open ? "open" : ""}>
+  const asmOk = ["gb", "gbc"].includes(S.ov?.platform) && S.ov?.kind !== "analysis" && S.ov?.room?.role !== "guest" && !S.ov?.room?.member;
+  const asmTrack = asmOk && LZ.track === "asm";
+  const trackField = asmOk ? `<label class="field"><span>Work on</span><select data-f="track"><option value="">Matching C</option><option value="asm" ${asmTrack ? "selected" : ""}>Document assembly: hand-written routines</option></select></label>` : "";
+  const selection = matching && !asmTrack ? `<details data-selection ${old?.open ? "open" : ""}>
     <summary class="small">Function selection</summary>
     <div class="lz-fields">
       <label class="field"><span>Priority</span><select data-f="order"><option value="">Project default</option>
@@ -189,7 +192,7 @@ function renderLauncher(box, compact = false) {
   </details>` : "";
   box.innerHTML = `<div class="lz-kinds">${kinds}</div>
     <div class="lz-body">${body}
-      ${ready ? `${selection}<div class="lz-row">
+      ${ready ? `${trackField}${selection}<div class="lz-row">
         <div class="field"><span>How many</span><span class="stepper"><button type="button" data-step="-1">−</button><output>${LZ.count}</output><button type="button" data-step="1">+</button></span></div>
         ${compact ? "" : `<label class="field"><span>Functions per session</span><input data-f="per" type="number" min="1" max="20" value="${LZ.per || S.st.settings.per_session || 2}"></label>`}
         <span class="grow"></span>
@@ -204,6 +207,8 @@ function renderLauncher(box, compact = false) {
   if (sel) sel.onchange = () => { if (sel.value === "__other") { custom.hidden = false; custom.focus(); LZ.model = custom.value.trim(); } else { custom.hidden = true; LZ.model = sel.value; } label(); };
   if (custom) custom.oninput = () => { LZ.model = custom.value.trim(); label(); };
   box.querySelectorAll("[data-step]").forEach((b) => { b.onclick = () => { LZ.count = Math.max(1, Math.min(8, LZ.count + Number(b.dataset.step))); box.querySelector(".stepper output").textContent = LZ.count; label(); }; });
+  const trackSel = box.querySelector('select[data-f="track"]');
+  if (trackSel) trackSel.onchange = () => { LZ.track = trackSel.value; rerender(); };
   const per = box.querySelector('[data-f="per"]');
   if (per) per.onchange = () => { LZ.per = Math.max(1, Math.min(20, Number(per.value) || 4)); };
   wireEndpointFields(box);
@@ -226,14 +231,15 @@ function renderLauncher(box, compact = false) {
   const go = box.querySelector('[data-act="start"]');
   if (go) go.onclick = async () => {
     const picks = {};
+    if (box.querySelector('select[data-f="track"]')?.value === "asm") picks.track = "asm";
     const order = box.querySelector('[data-f="order"]'), limit = box.querySelector('[data-f="limit"]');
-    if (order?.value) picks.claim_order = order.value;
-    if (limit && !limit.checkValidity()) {
+    if (order?.value && !picks.track) picks.claim_order = order.value;
+    if (limit && !picks.track && !limit.checkValidity()) {
       box.querySelector("[data-selection]").open = true;
       limit.reportValidity();
       return;
     }
-    if (limit?.value) picks.max_insns = limit.valueAsNumber;
+    if (limit?.value && !picks.track) picks.max_insns = limit.valueAsNumber;
     if (a.id === "api") {
       if (box.querySelector('[data-f="prov"]')) {  // a new endpoint, typed in here: saved, then started on
         const before = new Set((S.st.settings.endpoints || []).map((e) => e.id));

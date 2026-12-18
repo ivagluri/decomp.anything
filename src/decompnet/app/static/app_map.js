@@ -10,7 +10,7 @@ function cssColor(name) {
   return rgb;
 }
 function readColors() {
-  colors = { open: cssColor("--open"), tried: cssColor("--tried"), work: cssColor("--work"), match: cssColor("--match"), hi: cssColor("--match-hi"), ink: cssColor("--ink") };
+  colors = { open: cssColor("--open"), tried: cssColor("--tried"), work: cssColor("--work"), match: cssColor("--match"), doc: cssColor("--doc"), hi: cssColor("--match-hi"), ink: cssColor("--ink") };
 }
 const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
 const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
@@ -37,7 +37,7 @@ function applyClaims(draw = true) {
   const working = new Map(S.claims.map((c) => [c.name, c.agent]));
   let changed = false;
   for (const f of S.map) {
-    const status = ["matched", "asm", "library", "reconstructed", "unmatchable"].includes(f.status) ? f.status : working.has(f.name) ? "working" : "open";
+    const status = ["matched", "documented", "asm", "library", "reconstructed", "unmatchable"].includes(f.status) ? f.status : working.has(f.name) ? "working" : "open";
     if (status !== f.status) { f.status = status; changed = true; }
     f.agent = working.get(f.name) || null;
   }
@@ -58,6 +58,7 @@ function applyAttempts(attempts) {
 
 function cellColor(f) {
   if (f.status === "matched") return [colors.match, 1];
+  if (f.status === "documented") return [colors.doc, 1];
   if (f.status === "reconstructed") return [colors.work, 0.7];
   if (f.status === "asm" || f.status === "unmatchable") return [colors.tried, 0.35];
   if (f.status === "library") return [colors.faint || colors.open, 0.3];

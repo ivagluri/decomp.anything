@@ -527,7 +527,7 @@ function renderCompilerNotice(ov) {
 }
 
 function fnCounts() {
-  const c = { matched: 0, working: 0, tried: 0, recon: 0, open: 0, asm: 0, library: 0, unmatchable: 0, hot: 0 };
+  const c = { matched: 0, working: 0, tried: 0, recon: 0, documented: 0, open: 0, asm: 0, library: 0, unmatchable: 0, hot: 0 };
   for (const f of S.map) { c[fnState(f)]++; if ((f.hits || 0) > 0) c.hot++; }
   return c;
 }
@@ -553,11 +553,13 @@ function renderOverview() {
   const label = analysis ? "analyzed" : "matched";
   const c = fnCounts(), total = Math.max(1, S.map.length);
   const seg = (k, cls) => (c[k] ? `<i class="${cls}" data-w="${(100 * c[k]) / total}" title="${c[k]} ${k === "open" ? "to do" : k === "matched" ? label : k}"></i>` : "");
-  $("fnStack").innerHTML = seg("matched", "s-match") + seg("recon", "s-recon") + seg("working", "s-work") + seg("tried", "s-tried") + seg("asm", "s-asm") + seg("unmatchable", "s-asm") + seg("library", "s-lib") + seg("open", "s-open");
+  $("fnStack").innerHTML = seg("matched", "s-match") + seg("documented", "s-doc") + seg("recon", "s-recon") + seg("working", "s-work") + seg("tried", "s-tried") + seg("asm", "s-asm") + seg("unmatchable", "s-asm") + seg("library", "s-lib") + seg("open", "s-open");
   setWidths($("fnStack"));
-  const togo = S.ov.functions - S.ov.matched;
+  const documented = S.ov.documented || 0;
+  $("legendDoc").hidden = !(documented || c.documented);
+  const togo = S.ov.functions - S.ov.matched - documented;
   const reaGap = S.ov.rea?.counts?.functions || 0;
-  $("fnSub").textContent = `${togo.toLocaleString()} to go${c.recon ? ` · ${c.recon} reconstructed` : ""}${c.tried ? ` · ${c.tried.toLocaleString()} tried` : ""}${c.working ? ` · ${c.working} in progress` : ""}${c.asm ? ` · ${c.asm} assembly` : ""}${c.unmatchable ? ` · ${c.unmatchable} retired` : ""}${c.library ? ` · ${c.library} library` : ""}${reaGap ? ` · REA sees ${reaGap} procedures that aren't work items` : ""}`;
+  $("fnSub").textContent = `${togo.toLocaleString()} to go${documented ? ` · ${documented.toLocaleString()} routines documented${S.ov.documented_bytes ? ` (${S.ov.documented_bytes.toLocaleString()} bytes)` : ""}` : ""}${c.recon ? ` · ${c.recon} reconstructed` : ""}${c.tried ? ` · ${c.tried.toLocaleString()} tried` : ""}${c.working ? ` · ${c.working} in progress` : ""}${c.asm ? ` · ${c.asm} assembly` : ""}${c.unmatchable ? ` · ${c.unmatchable} retired` : ""}${c.library ? ` · ${c.library} library` : ""}${reaGap ? ` · REA sees ${reaGap} procedures that aren't work items` : ""}`;
   const st = S.stats;
   const files = st?.recent_sources || [];
   $("recentFiles").hidden = S.ov.kind !== "fork" || !files.length;

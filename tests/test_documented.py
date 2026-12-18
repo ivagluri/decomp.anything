@@ -132,3 +132,20 @@ def test_a_person_reviews_through_the_page(game, tmp_path, monkeypatch):
     r = c.post("/api/documented/review", json={"slug": "g", "function": "ClearMenuBackground", "ok": True}, headers=h)
     assert r.status_code == 200 and r.json()["status"] == "documented"
     assert not net.function_detail("g", "ClearMenuBackground")["sample"]
+
+
+def test_the_pages_try_button_documents_a_routine_on_the_track(game, tmp_path):
+    """Try in the page sends the editor's text to /api/try: on the assembly track that's assembly for its judge."""
+    from starlette.testclient import TestClient
+
+    from decompnet.app.server import build
+
+    net, _agent = game
+    mcp, _manager, security = build(net, tmp_path / ".decomp", 6499, "k")
+    c = TestClient(mcp.streamable_http_app(transport_security=security, host="127.0.0.1"), base_url="http://127.0.0.1:6499")
+    c.cookies.set("decomp_live", "k")
+    h = {"X-Decomp": "1"}
+    r = c.post("/api/try", json={"slug": "g", "name": "Call_002_4a10", "source": GOOD}, headers=h)
+    assert r.status_code == 200 and not r.json()["matched"] and r.json()["text"].startswith("❌ not yet")
+    r = c.post("/api/try", json={"slug": "g", "name": "Call_002_4a10", "source": "DEF wMenuOpen EQU $c0a2\n" + GOOD}, headers=h)
+    assert r.json()["matched"] and r.json()["text"].startswith("✅ DOCUMENTED: ClearMenuBackground")

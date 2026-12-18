@@ -9,6 +9,23 @@ function highlightAsm(text) {
     return `<span class="addr">${esc(addr)}</span>  <span class="op">${esc(m[3].padEnd(8))}</span> ${esc(m[4].trimStart()).replace(/(\.L[0-9A-F]{8})/g, '<span class="lbl">$1</span>')}`;
   }).join("\n");
 }
+/* RGBDS assembly, for the Game Boy assembly track: comments, labels, directives, mnemonics, numbers */
+function highlightRgbds(text) {
+  return text.split("\n").map((line) => {
+    const at = line.indexOf(";");
+    const code = at < 0 ? line : line.slice(0, at), cm = at < 0 ? "" : `<span class="cm">${esc(line.slice(at))}</span>`;
+    const m = code.match(/^(\s*)([A-Za-z_.][\w.]*:{0,2})?(\s*)(\S+)?(.*)$/);
+    if (!m) return esc(code) + cm;
+    const [, lead, label, gap, op, rest] = m;
+    let out = esc(lead);
+    if (label && /:$/.test(label)) out += `<span class="lbl">${esc(label)}</span>`;
+    else if (label) out += `<span class="op">${esc(label)}</span>`;
+    out += esc(gap || "");
+    if (op) out += `<span class="op">${esc(op)}</span>`;
+    out += esc(rest || "").replace(/(\$[0-9A-Fa-f]+|\b\d+\b)/g, '<span class="num">$1</span>');
+    return out + cm;
+  }).join("\n");
+}
 function highlightC(text) {
   const kw = /\b(void|int|char|short|long|float|double|unsigned|signed|struct|union|enum|typedef|static|extern|const|volatile|return|if|else|for|while|do|switch|case|default|break|continue|goto|sizeof|s8|u8|s16|u16|s32|u32|s64|u64|f32|f64)\b/g;
   return esc(text).split("\n").map((line) => {
@@ -65,8 +82,8 @@ function fnBadge(d = S.fnDetail) {
   if (!d) return;
   const working = S.claims.find((c) => c.name === d.name);
   const st = $("fnStatus");
-  st.className = "badge " + (d.status === "matched" ? "matched" : working ? "working" : "");
-  st.textContent = d.status === "matched" ? "matched" : working ? `${working.agent} working` : d.best != null ? `best ${pctText(pctOf(d.best, d.insns))}` : "not started";
+  st.className = "badge " + (d.status === "matched" ? "matched" : d.status === "documented" ? "documented" : working ? "working" : "");
+  st.textContent = d.status === "matched" ? "matched" : d.status === "documented" ? (d.sample ? "documented · look over" : "documented") : d.status === "asm" && d.track ? "to document" : working ? `${working.agent} working` : d.best != null ? `best ${pctText(pctOf(d.best, d.insns))}` : "not started";
 }
 
 function showFnTab(tab) {
@@ -169,10 +186,33 @@ async function refreshFn(first) {
         refreshFn(false);
       } catch (e) { toast(esc(e.message), "err"); }
     };
+    const guest = (S.ov.room || {}).role === "guest";
+    $("fnLooksRight").hidden = $("fnSendBack").hidden = !(d.status === "documented" && d.sample) || guest;
+    const verdict = async (ok, note = "") => {
+      try {
+        await api("/api/documented/review", { method: "POST", body: { slug: S.slug, function: d.name, ok, note } });
+        toast(ok ? `<code>${esc(d.name)}</code>&nbsp;stays documented.` : `<code>${esc(d.name)}</code>&nbsp;goes back to be documented again.`, ok ? "match" : "");
+        await refreshFn(false);
+        poll(false);
+      } catch (e) { toast(esc(e.message), "err"); }
+    };
+    $("fnLooksRight").onclick = () => verdict(true);
+    $("fnSendBack").onclick = () => {
+      const body = dialog(`Send ${d.name} back`, `<p class="muted">Say what's wrong (at least 10 characters). It goes to the next agent as a note, and the routine returns to the assembly track.</p>
+        <label class="field wide"><span>What's wrong</span><textarea id="sbNote" rows="4"></textarea></label>
+        <div class="row"><button class="primary" id="sbGo" type="button">Send back</button></div>`);
+      $("sbNote").focus();
+      $("sbGo").onclick = () => {
+        const t = $("sbNote").value.trim();
+        if (t.length < 10) { toast("Say a little more about what's wrong (10 characters or more).", "err"); return; }
+        closeDialog();
+        verdict(false, t);
+      };
+    };
     $("fnAsm").innerHTML = highlightAsm(d.asm);
     const lang = S.ov.kind === "analysis" ? "" : (S.ov.source_language || "C");
-    const kinds = { matched: lang ? `Matching ${lang}` : "Matching source", reconstructed: `Reconstructed ${lang || "code"} (unverified)`, best: "Best attempt so far", latest: S.ov.kind === "fork" ? "In the source now" : "Latest attempt", draft: "Machine draft (m2c)" };
-    $("fnSrcKind").textContent = kinds[d.source_kind] || (lang ? `No ${lang} yet` : "No source yet");
+    const kinds = { matched: lang ? `Matching ${lang}` : "Matching source", documented: "Documented assembly", asm_draft: "Draft that rebuilds it: name it, comment it, then Try", reconstructed: `Reconstructed ${lang || "code"} (unverified)`, best: "Best attempt so far", latest: S.ov.kind === "fork" ? "In the source now" : "Latest attempt", draft: "Machine draft (m2c)" };
+    $("fnSrcKind").textContent = kinds[d.source_kind] || (d.track ? "Not documented yet: write it in RGBDS assembly" : lang ? `No ${lang} yet` : "No source yet");
     if (!S.editDirty || first) setEditor(d.source || "", d);
     $("copySrc").onclick = () => copyText($("fnEdit").value);
     renderFnChart(d);
@@ -184,7 +224,7 @@ async function refreshFn(first) {
     $("fnXref").querySelectorAll(".fn").forEach((x) => { x.onclick = () => openFn(x.dataset.fn.split("+")[0]); });
     renderPrefill(d);
     $("fnNotes").innerHTML = d.notes.length ? `<p class="col-title">Notes from agents</p>` + d.notes.map((n) => `<div class="note"><small>${esc(n.agent)} · ${clock(n.created_at)}</small>${esc(n.text)}</div>`).join("") : "";
-    const tab = S.ftab || (d.status === "matched" || !d.scores.length ? "code" : "diff");
+    const tab = S.ftab || (d.status === "matched" || d.status === "documented" || !d.scores.length ? "code" : "diff");
     showFnTab(tab);
   } catch (e) {
     if (first) toast(esc(e.message), "err");
@@ -200,7 +240,7 @@ function setEditor(source, d) {
 }
 function paintEditor() {
   const ta = $("fnEdit");
-  $("fnSrc").innerHTML = highlightC(ta.value) + "\n";
+  $("fnSrc").innerHTML = (S.fnDetail && S.fnDetail.track ? highlightRgbds(ta.value) : highlightC(ta.value)) + "\n";
   $("fnSrc").scrollTop = ta.scrollTop; $("fnSrc").scrollLeft = ta.scrollLeft;
 }
 $("fnEdit").addEventListener("input", () => { S.editDirty = true; paintEditor(); });

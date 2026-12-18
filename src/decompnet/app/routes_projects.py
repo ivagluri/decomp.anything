@@ -122,7 +122,12 @@ def register(ctx: ServerContext) -> None:
     def p_try(slug, request, data):
         """You, editing a function in the GUI: judged like an agent's attempt (and credited to "you")."""
         agent, _ = net.local_agent("you")
-        res = net.attempt(agent, str(data.get("name", "")), str(data.get("source", "")), slug)
+        name, source = str(data.get("name", "")), str(data.get("source", ""))
+        if not net.fork_slug(slug) and net._on_asm_track(name, slug):  # the assembly track: its judge, not a compiler
+            text = net.document_function(agent, slug, name, source)
+            done = text.startswith("✅")
+            return {"score": 0 if done else None, "matched": done, "text": text[-4000:]}
+        res = net.attempt(agent, name, source, slug)
         return {"score": res["score"], "matched": res["matched"], "text": res["text"][-4000:]}
 
     def p_release(slug, request, data):
