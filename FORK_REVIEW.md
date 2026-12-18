@@ -14,6 +14,7 @@ Resume on the local branch `integration/macos-first` in this checkout. The publi
 | `033a3a5` | Game Boy leaf layer from the shared 8-bit history | SDCC compiles to exact SM83 bytes and the mgbdis split rebuilds through RGBDS, natively on Apple Silicon. |
 | `af3bf38` + next | Game Boy in the app: import, matching, briefs, set-aside, resplit, export, page drop | A live server on a disposable home imported a synthetic ROM, matched its function in C through the page's Try path, and exported a tree that rebuilt byte for byte. A real 128 KiB MBC1 game (1991, hand-written assembly) also passed; see below. |
 | `632ca28`…`16a37ca` | Game Boy assembly track: claim, judge, document, review, helpers, page | On the real game, 682 routines went on the track and one was documented. The judge refused a bare address and accepted the named version, and the export with it rebuilt byte for byte. The page was not checked in a browser. |
+| `f821b5c`…`c79e1ff` | NES, CI lanes, Master System / Game Gear, C64, the focused lead fixes, and the shared tip's PS1 work with PS2 compiler overrides | See the sections below. The full suite has no new failures against f623459 except `test_luvdis_survives_a_partial_bl`, which needs the demo GBA ROM that CI builds (its preparation downloads zlib). Ruff is clean, Pyright is at the new 30-error baseline. |
 
 ### Resume and verify
 
@@ -28,7 +29,7 @@ uv run pytest -q -rs tests/test_{helper_selection,app_server,agents,endpoints,cl
 DECOMP_HOME="$(mktemp -d)" uv run decomp
 ```
 
-The test command uses zsh or Bash. At `d36dda3`, 121 passed and 28 skipped due to missing demo ROM or build prerequisites and Ghidra/Java requirements. Ruff and JavaScript syntax checks passed. Pyright stayed at the existing 35-error baseline. Full CI, Intel Mac, Windows/WSL and PS2 execution under Docker remain unverified for this branch.
+The test command uses zsh or Bash. At `d36dda3`, 121 passed and 28 skipped due to missing demo ROM or build prerequisites and Ghidra/Java requirements. Ruff and JavaScript syntax checks passed. Pyright stayed at the then 35-error baseline (30 since `adc82d2`). Full CI, Intel Mac, Windows/WSL and PS2 execution under Docker remain unverified for this branch.
 
 ### 8-bit comparison (18 December 2026)
 
@@ -70,6 +71,10 @@ Compared in a separate bare review clone, with upstream 575b4a30, shared tip 532
 
 **PS1, batch A (`b011a0f`).** The shared tip's #2 and #66–#69, one commit each on `port/ps1`, then merged: mapping profiles with additive region rescans (`/api/mapping`), compiler profiles per source unit and overlay, ASPSX emulation selectable per profile, seven period GCC variants, and bounded linked probes comparing compiler configurations. The fork's docs, README and AGENTS sections and its batch compile memo were not carried (one strict xfail). Tests needing PS1 tools that aren't installed here skip.
 
+**PS1, batch B, and PS2 overrides (`c79e1ff`).** The shared tip's #70–#81 and #85, one commit each: PSY-Q library signatures, GTE functions through trusted C intrinsics, small-data recipes from instruction evidence, PS1 debug symbol import, executable payloads inside archives, BIOS dispatch wrappers, measured matching guidance, instruction evidence in briefs, narrow-parameter variants, translation-unit source groups in exports, indexed CUE tracks and 2336-byte images, fixed-extent disc export, and the synthetic PS1 corpus. Not carried: the fork's docs, its objdiff data-symbol pairing (one strict xfail) and its batch compile memo. valenvivaldi 881594df lands on #66's unit profiles instead of a second profile system: the `mwcc-ps2` pin (through wibo; not installed or run here) and per-function compiler overrides (`compiler.functions`, `POST /api/compiler` with `function`) that the judge, drafts, regression tests, translation units and exports follow. There is no page control for a function override yet.
+
+**Apple Silicon PS1 assembler finding.** The native `gcc-2.7.2-psx`/`gcc-2.8.1-psx` builds record gp0 = 0x4000 in `.reginfo` and bias GP-relative relocations against section symbols by it (immediate 0xC000); Linux builds record 0. Linked code is identical and the judge ignores section-symbol addends, and references to named symbols carry addend 0 on both. The corpus snapshot adds gp0 back, and both native recipes meet the Linux goldens.
+
 **Toolchain list (`db2d2dc`).** Each tool says what this computer can do with it (installed, no build, via WSL, via Docker) instead of one machine-wide warning.
 
 ### Leads, case by case (18 December 2026)
@@ -86,6 +91,13 @@ Compared in a separate bare review clone, with upstream 575b4a30, shared tip 532
 | Nexhas28 Swift app | Not ported: an optional separate client; its branch removed Linux, Windows and PS2. |
 | LeonardoLimaMH f3afca86 | The repository is no longer available. |
 | talentoscope helper timeouts (529be387) | Not ported: they extend talentoscope's per-routine time budget for API helpers (05779db, 99a4e94), which this branch doesn't have. Port that helper loop as one piece of work if wanted. |
+
+### Still open
+
+- SynapticDreams' SMS app layer: resplit retention and history, symbol-file import, research annotations, split corrections and the evidence views.
+- talentoscope's helper loop (per-routine time budget, timeouts, `flag_for_review`, `reset_project_progress`) and room support for the assembly track.
+- A page control for per-function compiler overrides; running `mwcc-ps2` under wibo; the objdiff data-symbol pairing from #85.
+- Real-game checks for the NES, Master System and C64 lanes in a browser, and a CI run of this branch.
 
 ## Integration branch
 

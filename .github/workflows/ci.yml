@@ -242,6 +242,7 @@ jobs:
           cp src/decompnet/app/static/demo/demo-quest-64.z64 projects/demo-rom/build/
           uv run --no-sync pytest -ra tests/test_bridge.py tests/test_fork_judge.py tests/test_fork_link.py tests/test_forks.py
           uv run --no-sync pytest -ra tests/test_period_compilers.py -k 'n64 or m2c'
+          uv run --no-sync pytest -ra tests/test_ps1_corpus.py tests/test_unit_compilers.py tests/test_function_compilers.py
       - name: Game Boy, NES, Master System and C64 lanes with native tools
         run: |
           uv run --no-sync pytest -ra tests/test_gb.py tests/test_gb_asm.py tests/test_gb_hw.py tests/test_gb_map.py \
