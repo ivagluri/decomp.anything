@@ -219,3 +219,22 @@ def test_the_engines_rea_uses_can_be_installed_on_windows(monkeypatch):
     assert len(toolchains.get("wabt").parts_for()) == 1
     assert toolchains.get("wabt").parts_for()[0]["url"].endswith("windows-x64.tar.gz")
     assert toolchains.get("adb").parts_for()[0]["url"].endswith("win.zip")
+
+
+def test_toolchain_list_says_per_tool_what_this_computer_can_do(monkeypatch, capsys):
+    """No blanket warning for the machine: each tool says whether it's installed, has no build here, or runs only
+    through WSL 2 or the compiler container."""
+    from types import SimpleNamespace
+
+    from decompnet import cli, toolchains
+
+    base = {"platform": "PS2", "kind": "compiler", "license": "GPL-2.0", "name": "x", "pinned": True,
+            "installed": False, "supported": True, "wsl": False, "container": False}
+    rows = [{**base, "id": "a", "installed": True}, {**base, "id": "b", "supported": False},
+            {**base, "id": "c", "container": True}, {**base, "id": "d", "wsl": True}, {**base, "id": "e"}]
+    monkeypatch.setattr(toolchains, "status", lambda: rows)
+    assert cli.toolchain_cmd(SimpleNamespace(tc_cmd="list")) in (0, None)
+    lines = capsys.readouterr().out.splitlines()
+    at = lines[0].index("state")
+    states = {line.split()[0]: line[at:at + 10].strip() for line in lines[1:6]}
+    assert states == {"a": "installed", "b": "no build", "c": "via Docker", "d": "via WSL", "e": "-"}

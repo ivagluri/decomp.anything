@@ -164,7 +164,10 @@ def toolchain_cmd(args) -> int:
         if args.tc_cmd == "list":
             print(f"{'id':16} {'platform':9} {'license':18} {'state':10} name")
             for r in toolchains.status():
-                state = "installed" if r["installed"] else "-"
+                # per tool, what this computer can do with it: no build for it at all, or only through WSL 2 or
+                # the compiler container (Docker), rather than one warning for the whole machine
+                state = ("installed" if r["installed"] else "no build" if not r["supported"] else
+                         "via WSL" if r["wsl"] else "via Docker" if r["container"] else "-")
                 pin = "" if r["pinned"] else "  (pinned on first install)"
                 print(f"{r['id']:16} {r['platform'] or r['kind']:9} {r['license']:18} {state:10} {r['name']}{pin}")
             print(f"\ninstall dir: {toolchains.root()}")
