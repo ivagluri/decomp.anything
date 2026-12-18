@@ -12,7 +12,7 @@ Resume on the local branch `integration/macos-first` in this checkout. The publi
 | `4410dd6` | Folder controls, recent sources and local helper selection | Chrome demo verified path copying, source display and launcher options with a simulated start. Tests cover automatic claims and saved options. A live helper restart was not tested. |
 | `d36dda3` | Saved endpoint connection test | Chrome passed against a temporary local chat server. Automated tests cover authentication failure, timeout, invalid responses and saved address selection. The new button has not been tested against the user's server. |
 | `033a3a5` | Game Boy leaf layer from the shared 8-bit history | SDCC compiles to exact SM83 bytes and the mgbdis split rebuilds through RGBDS, natively on Apple Silicon. |
-| `af3bf38` + next | Game Boy in the app: import, matching, briefs, set-aside, resplit, export, page drop | A live server on a disposable home imported a synthetic ROM, matched its function in C through the page's Try path, and exported a tree that rebuilt byte for byte. No real game was tested. |
+| `af3bf38` + next | Game Boy in the app: import, matching, briefs, set-aside, resplit, export, page drop | A live server on a disposable home imported a synthetic ROM, matched its function in C through the page's Try path, and exported a tree that rebuilt byte for byte. A real 128 KiB MBC1 game (1991, hand-written assembly) also passed; see below. |
 
 ### Resume and verify
 
@@ -47,11 +47,11 @@ Compared in a separate bare review clone, with upstream 575b4a30, shared tip 532
 
 **Evidence.** 165 GB tests pass with native tools and none skipped. These cover import, claim, compile and MATCH through the engine, resplit, set-aside and trimming, and export rebuilding byte for byte. Two fork tests were adapted to giveen's views: the set-aside reason stays in the function's `asm_code` meta, and the page counts "N assembly" from the function map. Three export tests for the assembly track are strict xfails. The full suite has no new failures against f623459. Its 25 failures and 34 errors also occur there (missing demo ROM and build prerequisites, local `projects/zlib-n64`). Ruff is clean and Pyright stays at 35.
 
-**Not ported yet.** The assembly track: documented routines, their judge in the app, claims by track, and their place in the export and on the ROM map. Also user corrections to the split (the fork's `corrections` table and `_hints`), emulator coverage input, the `fingerprint` build identification, the fork's GB-specific `read_data`, and a set-aside reason in the function list UI. No real game has been imported.
+**Not ported yet.** The assembly track: documented routines, their judge in the app, claims by track, and their place in the export and on the ROM map. Also user corrections to the split (the fork's `corrections` table and `_hints`), emulator coverage input, the `fingerprint` build identification, the fork's GB-specific `read_data`, and a set-aside reason in the function list UI. **Real game (18 December 2026).** A user-owned 128 KiB MBC1 cartridge from 1991 imported in 5 s on Apple Silicon. mgbdis found 1,440 functions and its reassembly was byte-identical. The split marked 972 data regions (72 KiB). Set-aside took 835 functions (22.6 KiB). Their reasons fit hand-written assembly: 493 run into the next function, about 150 `jr` out of themselves, about 90 read `hl`/`h`/`l` first, and 30 pop their return address. No function was trimmed. Six of the 605 open functions matched in C on the first attempt: three `jp` thunks, a serial-port start, a wait loop on an HRAM flag, and an `sdcccall(1)` save/call/return through HRAM. The export with those six rebuilt the ROM with an identical SHA-1, also through the tree's own `build.py`. The game and its workspace stayed out of the repository.
 
 ### Next task
 
-Import a real Game Boy game you own on this Mac. Check the split, the briefs and one C match, then export and rebuild. Then port the assembly track, which turns the three strict xfails in `tests/test_export_gb.py` into passes, and remove their marks. Then NES: `mos6502`, `nes*`, `export_nes*`, the cc65 pin and `toolchains._build` for source-built tools, reusing `BankedMixin`.
+Port the assembly track, which turns the three strict xfails in `tests/test_export_gb.py` into passes, and remove their marks. Then NES: `mos6502`, `nes*`, `export_nes*`, the cc65 pin and `toolchains._build` for source-built tools, reusing `BankedMixin`.
 
 ## Integration branch
 
