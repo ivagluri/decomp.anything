@@ -2,7 +2,7 @@
 
 Review snapshot, 17 December 2026. Keep [giveen](https://github.com/giveen/decomp.anything/commit/a37f31b9d77cfa800963e4fcdb66f4201a2adc37) as the integration base. It already contains the archived [final upstream revision](https://github.com/i12bp8/decomp.wtf/commit/575b4a30ed481ff5497dfb9ce4f599368a95a04a), plus 163 commits including REA, project recovery, Windows and CI work. Preserve the browser UI, Linux and WSL. Make Apple Silicon the first tested Mac host. Track Intel compatibility separately.
 
-## Handoff at d36dda3
+## Handoff at the Game Boy port
 
 Resume on the local branch `integration/macos-first` in this checkout. The public giveen base lacks the three commits below. For another machine, transfer the branch with its Git history. The review file alone does not contain the changes. Keep project data, ROMs and endpoint credentials on the original Mac.
 
@@ -11,6 +11,8 @@ Resume on the local branch `integration/macos-first` in this checkout. The publi
 | `31b743f` | Apple Silicon tools and selected ports listed below | All 16 compiler outputs matched the Linux references on Apple Silicon when rechecked at `d36dda3`. This covers four synthetic inputs, including assembly only for agbcc. |
 | `4410dd6` | Folder controls, recent sources and local helper selection | Chrome demo verified path copying, source display and launcher options with a simulated start. Tests cover automatic claims and saved options. A live helper restart was not tested. |
 | `d36dda3` | Saved endpoint connection test | Chrome passed against a temporary local chat server. Automated tests cover authentication failure, timeout, invalid responses and saved address selection. The new button has not been tested against the user's server. |
+| `033a3a5` | Game Boy leaf layer from the shared 8-bit history | SDCC compiles to exact SM83 bytes and the mgbdis split rebuilds through RGBDS, natively on Apple Silicon. |
+| `af3bf38` + next | Game Boy in the app: import, matching, briefs, set-aside, resplit, export, page drop | A live server on a disposable home imported a synthetic ROM, matched its function in C through the page's Try path, and exported a tree that rebuilt byte for byte. No real game was tested. |
 
 ### Resume and verify
 
@@ -37,15 +39,19 @@ Compared in a separate bare review clone, with upstream 575b4a30, shared tip 532
 - **Port by hand. Neither cherry-pick nor merge works.** Giveen split the old `engine.py` into smaller modules (815 lines now). The forks grew the monolithic file to 4,000 lines, with about 200 platform references. Wire each platform into giveen's modules.
 - **Every 8-bit tool has a macos-arm64 pin.** GBDK-2020 4.5.0 is native arm64, although its banner says "ppc". RGBDS 1.0.4 is a universal binary and mgbdis is a script. WLA-DX and cc65 build from source, which needs `toolchains._build` from the fork.
 
-### Game Boy leaf layer (working tree, not yet committed)
+### Game Boy port (033a3a5 and later)
 
-Ported from 532ae41f: `sm83`, `gb`, `gb_hw`, `gb_mgbdis`, `gb_build`, `gb_asm`, `gb_trace`, `export_gb`, `export_gb_build` and `gbhw/`. Also ported are the SM83 part of `handwritten`, the SM83 decoder hook in `scoring`, `elfobj.function_from_payload`, GB detection in `detect` (keeping giveen's picked filenames) and the GBDK/mgbdis/RGBDS pins. Lint and type fixes leave ruff clean and Pyright at the 35-error baseline. PS1 GTE, Z80 and 6502 code was left out.
+**Leaf layer.** Ported from 532ae41f: `sm83`, `gb`, `gb_hw`, `gb_mgbdis`, `gb_build`, `gb_asm`, `gb_trace`, `export_gb`, `export_gb_build` and `gbhw/`. Also ported are the SM83 part of `handwritten`, the SM83 decoder hook in `scoring`, `elfobj.function_from_payload`, GB detection in `detect` (keeping giveen's picked filenames) and the GBDK/mgbdis/RGBDS pins. Lint and type fixes leave ruff clean and Pyright at the 35-error baseline. PS1 GTE, Z80 and 6502 code was left out.
 
-With native tools installed, 144 GB tests pass with none skipped. These include SDCC compiling to exact SM83 bytes and the mgbdis split rebuilding through RGBDS. Ten tests need the app path (import/split, function brief, page drop) and are marked `xfail(strict=True)`. The full suite shows no new failures against f623459. The 25 failures and 34 errors that remain there also occur at HEAD (missing demo ROM and build prerequisites, local `projects/zlib-n64`).
+**App wiring.** `app/banked.py` (`BankedMixin`) holds import with tool auto-install, the SM83 compile route through `gb_build` with direct byte comparison, re-listing a function from its own bytes, hardware names and SDCC notes in briefs, a `data_regions` table, splitting again without losing matched work, and the RGBDS export. `twins` sets aside SM83 code no compiler writes, trims a function to a leading routine SDCC could write, and repeats both on a room member's copy. The drop zone in `app_home.js` recognises `.gb`/`.gbc` headers. The fork's monolithic engine was reference only: the hooks go through giveen's `_compile`, `_evaluate`, `_target_obj`, `_asm_text` and `_extra_brief`.
+
+**Evidence.** 165 GB tests pass with native tools and none skipped. These cover import, claim, compile and MATCH through the engine, resplit, set-aside and trimming, and export rebuilding byte for byte. Two fork tests were adapted to giveen's views: the set-aside reason stays in the function's `asm_code` meta, and the page counts "N assembly" from the function map. Three export tests for the assembly track are strict xfails. The full suite has no new failures against f623459. Its 25 failures and 34 errors also occur there (missing demo ROM and build prerequisites, local `projects/zlib-n64`). Ruff is clean and Pyright stays at 35.
+
+**Not ported yet.** The assembly track: documented routines, their judge in the app, claims by track, and their place in the export and on the ROM map. Also user corrections to the split (the fork's `corrections` table and `_hints`), emulator coverage input, the `fingerprint` build identification, the fork's GB-specific `read_data`, and a set-aside reason in the function list UI. No real game has been imported.
 
 ### Next task
 
-Wire Game Boy into the app until the ten strict xfails pass, then remove their marks. Start with the GB branch of `rom/split.py` (fork diff +101) and the import path in `app/creation.py`. Then add function briefs, matching through the engine modules (`RomNetwork` set-aside and rename) and the page drop in `app.js`. Use the shared tip's `engine.py` and `banked_import.py` as reference only. Then verify a fixture through the UI: import, match one function in C, export, and rebuild byte for byte. After that, move on to NES.
+Import a real Game Boy game you own on this Mac. Check the split, the briefs and one C match, then export and rebuild. Then port the assembly track, which turns the three strict xfails in `tests/test_export_gb.py` into passes, and remove their marks. Then NES: `mos6502`, `nes*`, `export_nes*`, the cc65 pin and `toolchains._build` for source-built tools, reusing `BankedMixin`.
 
 ## Integration branch
 

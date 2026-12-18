@@ -66,6 +66,12 @@ def segments(info: dict) -> list[dict]:
             for b in range(max(1, -(-info["size"] // gb.BANK_SIZE)))]
 
 
+def _listed(asm: str) -> int:
+    """How many instructions a listing shows (labels, comments and blank lines aside)."""
+    return sum(1 for line in asm.splitlines()
+               if line.strip() and not line.strip().startswith(";") and not re.match(r"^\s*[\w.$]+::?\s*$", line))
+
+
 def _insert_function(db, pid: int, f, name: str, status: str) -> int:
     # vram is the CPU address the ROM's instructions use; rom_offset the flat file offset; the unit is the bank
     fid = db.execute(
@@ -203,8 +209,35 @@ class BankedMixin:
     def _banked_asm_text(self, fn, proj) -> str:
         from ..rom import gb_hw
 
+        text = fn["asm"] or ""
+        if fn["target"] and _listed(text) != (fn["n_insns"] or 0):
+            text = self._sm83_listing(proj, fn)
         mbc = self.cfg(proj)["rom"].get("mbc") or ""
-        return gb_hw.name_listing(fn["asm"] or "", gb_hw.mapper_of(mbc))  # registers by name (hardware.inc 6.0)
+        return gb_hw.name_listing(text, gb_hw.mapper_of(mbc))  # registers by name (hardware.inc 6.0)
+
+    def _sm83_listing(self, proj, fn) -> str:
+        """A Game Boy function's whole listing, from its bytes, when the split's text isn't the function's: mgbdis's
+        text for a label stops at the next label (or runs on into the data after it), and an internal branch target
+        has a few of its instructions or none. In RGBDS's brackets, with the names of the functions it reaches."""
+        from ..rom import sm83
+
+        bank = (fn["rom_offset"] or 0) // 0x4000
+        lines = sm83.asm_text(bytes(fn["target"]), fn["vram"] or 0, width=4).splitlines()
+        targets = sorted({int(t, 16) for line in lines for t in re.findall(r"\b(?:call|jp|jr)\b[^$]*\$([0-9a-f]{4})\b", line)})
+        names = {}
+        for at in range(0, len(targets), 500):
+            chunk = targets[at:at + 500]
+            for r in self.store.all(f"SELECT name, vram, rom_offset FROM functions WHERE project_id=? AND vram IN "
+                                    f"({','.join('?' * len(chunk))})", proj["id"], *chunk):
+                if (r["rom_offset"] or 0) // 0x4000 == (0 if r["vram"] < 0x4000 else bank):  # bank 0, or this bank
+                    names[r["vram"]] = r["name"]
+
+        def tidy(line: str) -> str:
+            line = re.sub(r"\(\$ff00\+\$([0-9a-f]{2})\)", r"[$ff\1]", line)
+            line = re.sub(r"\(([^()]*)\)", r"[\1]", line)
+            return re.sub(r"\b(call|jp|jr)((?: n?[zc],)?) \$([0-9a-f]{4})\b",
+                          lambda m: f"{m.group(1)}{m.group(2)} {names.get(int(m.group(3), 16), '$' + m.group(3))}", line)
+        return "; the whole function, from its bytes\n" + "\n".join(tidy(line) for line in lines)
 
     def _banked_brief(self, fn, proj) -> list[str]:
         return ["", *GB_NOTES]
