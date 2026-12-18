@@ -10,6 +10,8 @@ to find out how it stands would compile it, and the page polls."""
 
 from __future__ import annotations
 
+import stat
+
 from ..forks import catalog
 from ..forks.objdiff import ObjdiffError
 from ..forks.project import ForkError
@@ -44,6 +46,26 @@ class ForkViewMixin:
             "measures": m, "uncovered": self.uncovered(slug) if cfg.get("ready") and fp.linkable() else None,
             "rebuild": (fp.manifest or {}).get("rebuild") if cfg.get("origin") == "scratch" else None,
         }
+
+    def recent_sources(self, slug: str) -> list[dict]:
+        """Only inspect source files already listed by objdiff. Do not run builds or walk the checkout."""
+        _, fp, cfg = self.get(slug)
+        if not cfg.get("ready"):
+            return []
+        try:
+            paths = {u.source for u in fp.units() if isinstance(u.source, str) and u.source}
+        except (ForkError, OSError):
+            return []
+        files = []
+        for rel in paths:
+            try:
+                path = fp.safe_path(rel, write=True)
+                info = path.stat()
+            except (OSError, ForkError, RuntimeError, ValueError):
+                continue
+            if stat.S_ISREG(info.st_mode):
+                files.append({"path": rel, "modified": info.st_mtime})
+        return sorted(files, key=lambda f: (-f["modified"], f["path"]))[:6]
 
     def function_diff(self, slug: str, name: str) -> dict:
         """objdiff's diff of the function as it is in the source tree now."""

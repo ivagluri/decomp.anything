@@ -148,6 +148,7 @@ class RoomOpsMixin:
 
     def _batch_more(self, agent: Agent, proj, first, n: int) -> list:
         """Up to n more small open functions next to `first` (same file, nearest address), claimed for the agent."""
+        limit = min(BATCH_INSNS, self.claim_limits.get(agent.id, BATCH_INSNS))
         now = time.time()
         with self.store.tx() as db:
             self._expire_claims(db)
@@ -155,7 +156,7 @@ class RoomOpsMixin:
                 "SELECT f.* FROM functions f WHERE f.project_id=? AND f.status='open' AND f.boost >= 0 AND f.n_insns <= ? "
                 "AND f.abandons = 0 AND f.unit=? AND f.id NOT IN (SELECT function_id FROM claims) "
                 "ORDER BY ABS(COALESCE(f.vram, 0) - ?), f.id LIMIT ?",
-                (proj["id"], BATCH_INSNS, first["unit"], first["vram"] or 0, n)).fetchall()
+                (proj["id"], limit, first["unit"], first["vram"] or 0, n)).fetchall()
             for r in rows:
                 db.execute("INSERT INTO claims VALUES(?,?,?,?)", (r["id"], agent.id, now, now + self.claim_ttl))
                 self._event(db, proj["id"], agent.id, "claim", r["name"])

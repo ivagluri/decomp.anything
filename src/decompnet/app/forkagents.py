@@ -280,6 +280,8 @@ class ForkAgentMixin:
             return self._claim_in_room(link, agent, slug, function, strategy)
         fn = self.net.claim_row(agent, slug, function, strategy)
         if fn is None:
+            if limit := self.net.claim_limits.get(agent.id):
+                return f"No available function within this helper's {limit}-instruction limit."
             left = (self.get(slug)[2].get("uncovered") or {}).get("functions")
             return ("Nothing left to claim: every function with a source file matches or someone is on it. 🎉"
                     + (f"\n{left} more functions are in code no source file covers yet. The user can give them files "

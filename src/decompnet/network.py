@@ -42,6 +42,7 @@ STRATEGIES = {
                        "g.project_id=f.project_id AND g.unit=f.unit AND g.status='open') ASC, f.n_insns ASC",
     # near-misses, the ones given up on least first (else every agent resumes the same stuck one)
     "closest": "f.best_score IS NULL, f.abandons ASC, CAST(f.best_score AS REAL) / (f.n_insns * 100) ASC",
+    "untried": "f.attempts > 0, f.abandons ASC, f.n_insns ASC",
     "hardest": "f.n_insns DESC",
     "random": "RANDOM()",
 }
@@ -74,6 +75,9 @@ class Network:
     def __init__(self, db_path: str | Path, claim_ttl: int = CLAIM_TTL):
         self.store = Store(db_path)
         self.claim_ttl = claim_ttl
+        # Local helper preferences apply only to automatic selection. Named requests and renewals stay explicit.
+        self.claim_limits: dict[int, int] = {}
+        self.claim_orders: dict[int, str] = {}
         self._pool = ThreadPoolExecutor(max_workers=8)
         # every attempt records what its compile actually ran, and resolving that means path lookups; the answer
         # only changes when the project's config does, so it is remembered per (project, config)
@@ -297,12 +301,15 @@ class Network:
         fn = self.claim_row(agent, project, function, strategy)
         if fn is None:
             proj = self._project(project)
+            if limit := self.claim_limits.get(agent.id):
+                return f"No available function within this helper's {limit}-instruction limit."
             return f"Nothing left to claim in {proj['slug']} — every open function is matched or claimed. 🎉"
         return self._brief(fn, agent, header="CLAIMED")
 
     def claim_row(self, agent: Agent, project: str | None = None, function: str | None = None,
                   strategy: str = "easiest"):
         """Claim (or renew) a function and return its row, or None when nothing is left."""
+        strategy = self.claim_orders.get(agent.id, strategy)
         if strategy not in STRATEGIES:
             raise NetworkError(f"strategy must be one of {', '.join(STRATEGIES)}")
         proj = self._project(project) if (project or function is None) else None
@@ -340,13 +347,15 @@ class Network:
                 self._event(db, fn["project_id"], agent.id, "claim", fn["name"])
             else:
                 proj = proj or self._project(project)  # a strategy always picks from one project
+                limit = self.claim_limits.get(agent.id, 0)
                 fn = db.execute(
                     f"""SELECT f.* FROM functions f WHERE f.project_id=? AND f.status='open'
+                        AND (? = 0 OR f.n_insns <= ?)
                         AND f.id NOT IN (SELECT function_id FROM claims)
                         AND f.name NOT IN (SELECT detail FROM events WHERE project_id=? AND agent_id=? AND kind='release')
                         ORDER BY f.name IN (SELECT detail FROM events WHERE project_id=? AND kind='release'
                                             AND created_at > ?), {STRATEGIES[strategy]} LIMIT 1""",
-                    (proj["id"], proj["id"], agent.id, proj["id"], now - RELEASE_COOLDOWN),
+                    (proj["id"], limit, limit, proj["id"], agent.id, proj["id"], now - RELEASE_COOLDOWN),
                 ).fetchone()
                 if fn is None:
                     return None

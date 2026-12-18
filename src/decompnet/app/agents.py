@@ -24,7 +24,7 @@ from pathlib import Path
 
 import httpx
 
-from ..network import NetworkError
+from ..network import STRATEGIES, NetworkError
 from . import tools
 from .agentparse import _args_brief, clean_stderr, parse_line
 from .agenttools import (
@@ -141,6 +141,7 @@ class Session:
             "error": self.error,
             "started_at": self.started_at,
             "model": self.options.get("model") or "",
+            "claim_order": self.options.get("claim_order"), "max_insns": self.options.get("max_insns"),
             "usd": round(self.usd, 4),
             "tokens": self.tokens,
             "feed": [f for f in self.feed if f["seq"] > since],
@@ -161,6 +162,17 @@ class Manager:
 
     def start(self, kind: str, slug: str, count: int = 1, options: dict | None = None) -> list[str]:
         options = dict(options or {})
+        if "claim_order" in options and str(options["claim_order"]) not in STRATEGIES:
+            raise ValueError("Choose a valid function order.")
+        if "max_insns" in options:
+            raw = str(options["max_insns"])
+            if not raw.isascii() or not raw.isdigit() or len(raw) > 9 or int(raw) <= 0:
+                raise ValueError("Maximum instructions must be a positive whole number up to 999999999.")
+            options["max_insns"] = int(raw)
+        if (options.get("claim_order") or options.get("max_insns")) and (
+            slug in self.net.links or self.net.is_analysis(self.net.project_row(slug))
+        ):
+            raise ValueError("Function selection is available on locally managed matching projects.")
         if kind_id(kind) != kind:
             kind = kind_id(kind)
             options.pop("model", None)  # a Gemini CLI model name may mean nothing to Antigravity: use its default
@@ -280,9 +292,10 @@ class Manager:
         )
         return int(row["n"]) if row else 0
 
-    def _left(self, slug: str) -> int:
+    def _left(self, slug: str, limit: int = 0) -> int:
         proj = self.net.project_row(slug)
-        row = self.net.store.one("SELECT COUNT(*) AS n FROM functions WHERE project_id=? AND status='open'", proj["id"])
+        row = self.net.store.one("SELECT COUNT(*) AS n FROM functions WHERE project_id=? AND status='open' "
+                                 "AND (? = 0 OR n_insns <= ?)", proj["id"], limit, limit)
         return int(row["n"]) if row else 0
 
     def _account(self, s: Session, usage: dict) -> None:
@@ -304,6 +317,19 @@ class Manager:
     def _run(self, s: Session) -> None:
         agent, token = self.net.local_agent(s.agent_name)
         self.assignments[agent.id] = s.slug
+        if order := s.options.get("claim_order"):
+            self.net.claim_orders[agent.id] = order
+        if limit := s.options.get("max_insns"):
+            self.net.claim_limits[agent.id] = limit
+        try:
+            self._work(s, agent, token)
+        finally:
+            if order:
+                self.net.claim_orders.pop(agent.id, None)
+            if limit:
+                self.net.claim_limits.pop(agent.id, None)
+
+    def _work(self, s: Session, agent, token: str) -> None:
         workdir = self.home / "agents" / s.id
         workdir.mkdir(parents=True, exist_ok=True)
         failures = throttles = 0
@@ -318,8 +344,9 @@ class Manager:
             )
             twins.ordered.wait(120)
         while not s.stop.is_set():
-            if self._left(s.slug) == 0:
-                s.push("info", "nothing left to decompile here 🎉")
+            limit = s.options.get("max_insns", 0)
+            if self._left(s.slug, limit) == 0:
+                s.push("info", f"No open functions within the {limit}-instruction limit." if limit else "nothing left to decompile here 🎉")
                 break
             if (cap := self.over_budget(s.slug)) is not None:
                 s.push("info", f"stopping: the agents on this project have spent the ${cap:.2f} budget (Setup)")

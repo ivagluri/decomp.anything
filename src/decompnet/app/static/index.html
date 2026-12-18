@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>decomp.anything</title>
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/assets/app.css?v=5">
+<link rel="stylesheet" href="/assets/app.css?v=6">
 <link rel="stylesheet" href="/assets/console.css?v=5">
 </head>
 <body>
@@ -188,8 +188,12 @@
           <button class="primary" id="phStart" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg><span id="phStartText">Start agents</span></button>
           <div class="popover" id="launchPop" hidden><div id="launchPopBody"></div></div>
         </div>
-        <button class="ghost icon" id="phFolder" type="button" aria-label="Open the project folder" title="Open the project folder"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.4l1.5 1.5H13A1.5 1.5 0 0 1 14.5 5v7.5A1.5 1.5 0 0 1 13 14H3a1.5 1.5 0 0 1-1.5-1.5v-9Z"/></svg></button>
       </div>
+    </div>
+    <div class="ph-location">
+      <button class="ghost together small-btn" id="phFolder" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.4l1.5 1.5H13A1.5 1.5 0 0 1 14.5 5v7.5A1.5 1.5 0 0 1 13 14H3a1.5 1.5 0 0 1-1.5-1.5v-9Z"/></svg><span id="phFolderLabel">Open folder</span></button>
+      <code id="phPath"></code>
+      <button class="link-btn small" id="phCopy" type="button">Copy path</button>
     </div>
     <div class="ph-progress">
       <div class="meter big"><i id="phBar"></i></div>
@@ -297,6 +301,10 @@
       <section class="panel">
         <header class="panel-head"><h2 id="recentTitle">Recent matches</h2><a class="link small" id="recentAll" data-goto="functions" data-filter="matched">All matched</a></header>
         <ol class="mini-list" id="recentMatches"></ol>
+      </section>
+      <section class="panel" id="recentFiles" hidden>
+        <header class="panel-head"><h2>Recent source files</h2><span class="muted small">Last modified</span></header>
+        <ol class="mini-list" id="recentFileList"></ol>
       </section>
       <section class="panel" id="reaCard" hidden>
         <header class="panel-head"><h2>Memory &amp; REA</h2><span class="muted small" id="reaSub"></span></header>
@@ -639,19 +647,19 @@
 
 <div class="conn" id="connBanner" role="status" aria-live="polite" hidden></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/assets/app.js?v=5"></script>
-<script src="/assets/app_home.js?v=5"></script>
-<script src="/assets/app_project.js?v=5"></script>
-<script src="/assets/app_features.js?v=5"></script>
-<script src="/assets/app_sources.js?v=5"></script>
-<script src="/assets/app_team.js?v=5"></script>
-<script src="/assets/app_catalog.js?v=5"></script>
-<script src="/assets/app_map.js?v=5"></script>
-<script src="/assets/app_live.js?v=5"></script>
-<script src="/assets/app_feeds.js?v=5"></script>
-<script src="/assets/app_inspector.js?v=5"></script>
-<script src="/assets/app_functions.js?v=5"></script>
-<script src="/assets/app_settings.js?v=5"></script>
+<script src="/assets/app.js?v=6"></script>
+<script src="/assets/app_home.js?v=6"></script>
+<script src="/assets/app_project.js?v=6"></script>
+<script src="/assets/app_features.js?v=6"></script>
+<script src="/assets/app_sources.js?v=6"></script>
+<script src="/assets/app_team.js?v=6"></script>
+<script src="/assets/app_catalog.js?v=6"></script>
+<script src="/assets/app_map.js?v=6"></script>
+<script src="/assets/app_live.js?v=6"></script>
+<script src="/assets/app_feeds.js?v=6"></script>
+<script src="/assets/app_inspector.js?v=6"></script>
+<script src="/assets/app_functions.js?v=6"></script>
+<script src="/assets/app_settings.js?v=6"></script>
 <script src="/assets/console.js?v=5"></script>
 </body>
 </html>

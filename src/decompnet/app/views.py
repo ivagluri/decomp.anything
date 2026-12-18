@@ -18,7 +18,7 @@ import json
 import time
 from pathlib import Path
 
-from .. import scoring, toolchains, tracefile
+from .. import hostenv, scoring, toolchains, tracefile
 from ..network import NetworkError
 from ..rom import buildinfo, detect, pe
 from .platform import (
@@ -74,7 +74,8 @@ class ViewsMixin:
             "SELECT COUNT(*) AS n FROM functions f JOIN agents a ON a.id=f.matched_agent_id WHERE f.project_id=? "
             "AND f.status='matched' AND a.origin='local' AND a.name NOT IN ('you','autopilot')", proj["id"])["n"]
         twins = self.twins.jobs.get(proj["slug"])
-        return self._overview(slug, proj, backfill) | {"last_activity": last, "autopilot": self.autopilot_status(slug),
+        return self._overview(slug, proj, backfill) | {"folder_display": hostenv.shown_path(proj["root"]),
+                                             "last_activity": last, "autopilot": self.autopilot_status(slug),
                                              "permuter": self.permuter.status(proj["slug"]),
                                              "twins": None if twins is None else {
                                                  k: getattr(twins, k) for k in ("state", "pairs", "tried", "matched", "asm")},
@@ -618,7 +619,10 @@ class ViewsMixin:
             per_hour[23 - min(23, max(0, int((now - r["matched_at"]) // 3600)))] += 1  # (one matched since `now`: this hour)
         compiles = self.store.one("SELECT COUNT(*) AS n FROM attempts t JOIN functions f ON f.id=t.function_id "
                                   "WHERE f.project_id=? AND t.created_at > ?", pid, now - 3600)["n"]
-        return {"agents": board[:24], "matches_per_hour": per_hour, "compiles_last_hour": compiles}
+        result = {"agents": board[:24], "matches_per_hour": per_hour, "compiles_last_hour": compiles}
+        if self.cfg(proj).get("kind") == "fork":
+            result["recent_sources"] = self.forks.recent_sources(slug)
+        return result
 
     def live(self, slug: str, since_event: int = 0, since_attempt: int = 0) -> dict:
         proj = self._project(slug)

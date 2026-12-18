@@ -748,11 +748,13 @@ class RomNetwork(
         if function is None and project and not self.fork_slug(project):
             proj = self._project(project)
             for name in self.cfg(proj).get("priority", []):
-                row = self.store.one("SELECT f.id, f.status FROM functions f WHERE f.project_id=? AND f.name=?", proj["id"], name)
+                row = self.store.one("SELECT id, status, n_insns FROM functions WHERE project_id=? AND name=?", proj["id"], name)
+                limit = self.claim_limits.get(agent.id)
                 held = self.store.one("SELECT 1 FROM claims WHERE agent_id=?", agent.id)
                 if (
                     row
                     and row["status"] == "open"
+                    and (not limit or (row["n_insns"] is not None and row["n_insns"] <= limit))
                     and not held
                     and not self.store.one("SELECT 1 FROM claims WHERE function_id=?", row["id"])
                 ):

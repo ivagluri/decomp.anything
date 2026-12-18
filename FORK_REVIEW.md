@@ -19,7 +19,14 @@ The Mac compiler container is disposable per invocation. It uses the pinned Debi
 
 The Linux reference hashes in `tools/ci/linux_compilers.sha256` came from the registry's x86-64 Linux compilers. Run `uv run python tools/ci/check_mac_compilers.py` with all four native compilers installed to repeat the comparison. Each source has three object hashes and one agbcc assembly hash. A changed digest needs investigation before updating these references.
 
-The separate Swift app, PS1 and PS2 port runtimes, new 8-bit platform engines, Mach-O tracker and helper scheduling changes remain outside this branch. Current app updates still point at giveen. Until the integration branch is published, use this checkout's launcher to retain its changes.
+The separate Swift app, PS1 and PS2 port runtimes, new 8-bit platform engines, and Mach-O tracker remain outside this branch. Current app updates still point at giveen. Until the integration branch is published, use this checkout's launcher to retain its changes.
+
+## Integration plan
+
+1. **Where work lives (implemented).** Show the project path and a labeled Open in Finder control in the header. List recent source files with modification times on the overview for projects that build from source. Use actual file timestamps, because an agent may try and revert several edits before a match. The match history remains the record of verified work.
+2. **Local model scheduling (implemented).** Adapt LeonardoLimaMH d0dcff91 and f3afca86 for independent helper priorities and size limits. Preserve the existing queue by default, named requests and room coordination. Keep settings on restart.
+3. **Connection feedback.** Surface the saved host, port and last connection failure. Add a deliberate endpoint test that verifies the selected model without sending a project's contents.
+4. **Platform integrations.** Compare the common 8-bit history first, then test each platform's import and rebuild before enabling it. Keep the Swift client and console port runtimes separate from the cross-platform backend.
 
 ## What would merge?
 

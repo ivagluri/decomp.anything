@@ -59,6 +59,7 @@ function renderSessions(sessions) {
     const live = ["starting", "working", "waiting"].includes(s.state);
     const b = board.get(s.agent);
     const facts = [s.model ? esc(s.model) : "default model", s.runs ? `session ${s.runs}` : "", b && b.matched ? `<b class="ok">${b.matched} matched</b>` : "", b ? plural(b.compiles, "compile") : "",
+      s.claim_order ? esc(CLAIM_ORDERS[s.claim_order]) : "", s.max_insns ? `≤ ${esc(s.max_insns)} instructions` : "",
       s.usd ? money(s.usd) : s.tokens ? `${(s.tokens / 1000).toFixed(0)}k tokens` : "", s.started_at ? `since ${clock(s.started_at).slice(0, 5)}` : ""].filter(Boolean);
     return `<div class="session"><div class="session-top"><span class="dot ${dot}"></span><b>${esc(s.label)}</b>
         <span class="state ${s.state === "error" ? "err" : ""}">${esc(STATE_TEXT[s.state] || s.state)}</span>
@@ -88,6 +89,7 @@ $("stopAll").onclick = async () => {
 };
 
 /* ------------------------------------------------------------------ the launcher: agent, model, how many */
+const CLAIM_ORDERS = { easiest: "Smallest first", finish: "Finish files", untried: "Untried first", closest: "Near matches", hardest: "Largest first", random: "Random" };
 const LZ = { kind: null, model: "", count: 1, per: null };
 function launcherInit() {
   if (LZ.kind || !S.st) return;
@@ -171,9 +173,23 @@ function renderLauncher(box, compact = false) {
       <input data-f="custom" class="mono lz-custom" placeholder="model name, as ${esc(a.name)} calls it" value="${known ? "" : esc(LZ.model)}" ${known ? "hidden" : ""}>`;
   }
   const ready = a.installed;
+  const matching = S.st.helper_selection && S.ov && S.ov.kind !== "analysis" && S.ov.room?.role !== "guest";
+  const old = box.dataset.slug === S.slug ? box.querySelector("[data-selection]") : null;
+  const order = old?.querySelector("select").value || "", limit = old?.querySelector("input").value || "";
+  box.dataset.slug = S.slug;
+  const selection = matching ? `<details data-selection ${old?.open ? "open" : ""}>
+    <summary class="small">Function selection</summary>
+    <div class="lz-fields">
+      <label class="field"><span>Priority</span><select data-f="order"><option value="">Project default</option>
+        ${Object.entries(CLAIM_ORDERS).map(([key, name]) => `<option value="${key}" ${key === order ? "selected" : ""}>${name}</option>`).join("")}
+      </select></label>
+      <label class="field"><span>Max instructions</span><input data-f="limit" type="number" min="1" max="999999999" step="1" value="${esc(limit)}" placeholder="Any size"></label>
+    </div>
+    <p class="muted small">Applies to automatic picks for these agents. A function requested by name can be larger.</p>
+  </details>` : "";
   box.innerHTML = `<div class="lz-kinds">${kinds}</div>
     <div class="lz-body">${body}
-      ${ready ? `<div class="lz-row">
+      ${ready ? `${selection}<div class="lz-row">
         <div class="field"><span>How many</span><span class="stepper"><button type="button" data-step="-1">−</button><output>${LZ.count}</output><button type="button" data-step="1">+</button></span></div>
         ${compact ? "" : `<label class="field"><span>Functions per session</span><input data-f="per" type="number" min="1" max="20" value="${LZ.per || S.st.settings.per_session || 2}"></label>`}
         <span class="grow"></span>
@@ -209,6 +225,15 @@ function renderLauncher(box, compact = false) {
   };
   const go = box.querySelector('[data-act="start"]');
   if (go) go.onclick = async () => {
+    const picks = {};
+    const order = box.querySelector('[data-f="order"]'), limit = box.querySelector('[data-f="limit"]');
+    if (order?.value) picks.claim_order = order.value;
+    if (limit && !limit.checkValidity()) {
+      box.querySelector("[data-selection]").open = true;
+      limit.reportValidity();
+      return;
+    }
+    if (limit?.value) picks.max_insns = limit.valueAsNumber;
     if (a.id === "api") {
       if (box.querySelector('[data-f="prov"]')) {  // a new endpoint, typed in here: saved, then started on
         const before = new Set((S.st.settings.endpoints || []).map((e) => e.id));
@@ -218,9 +243,9 @@ function renderLauncher(box, compact = false) {
         LZ.adding = false;
       }
       if (!(LZ.eps || []).length) return toast("Tick an endpoint to start on.", "err");
-      return startAgents(a, "", LZ.count, go, { endpoints: LZ.eps });
+      return startAgents(a, "", LZ.count, go, { ...picks, endpoints: LZ.eps });
     }
-    startAgents(a, LZ.model, LZ.count, go);
+    startAgents(a, LZ.model, LZ.count, go, picks);
   };
 }
 

@@ -315,7 +315,12 @@ async function poll(first) {
 
 async function loadStats() {
   if (!S.slug || S.tab !== "overview") return;
-  try { S.stats = await api(`/api/stats?slug=${S.slug}`); } catch { return; }
+  const slug = S.slug;
+  try {
+    const stats = await api(`/api/stats?slug=${slug}`);
+    if (slug !== S.slug) return;
+    S.stats = stats;
+  } catch { return; }
   renderOverview();
 }
 
@@ -377,6 +382,11 @@ function renderHeader(ov) {
   if (comp) chips.push(`<span class="chip-s" title="${esc(fork || analysis ? "" : ov.compiler.flags.join(" "))}">${esc(comp)}</span>`);
   $("phChips").innerHTML = chips.join("");
   $("phTitle").textContent = ov.title;
+  const path = ov.folder_display || ov.folder || "";
+  if ($("phPath").textContent !== path) $("phPath").textContent = path;
+  $("phCopy").hidden = !path;
+  $("phFolderLabel").textContent = S.st.runtime === "docker" ? "Folder details" :
+    S.st.host_os === "macos" ? "Open in Finder" : S.st.host_os === "windows" ? "Open in Explorer" : "Open folder";
   const pct = analysis ? (ov.functions ? (100 * ov.matched) / ov.functions : 0) : ov.bytes ? (100 * ov.matched_bytes) / ov.bytes : 0;
   $("phPct").textContent = pctNum(pct);
   if ($("phPct").nextSibling) $("phPct").nextSibling.textContent = analysis ? "% analyzed" : "% of code";
@@ -437,6 +447,7 @@ function openTogether() {
   };
 }
 $("phFolder").onclick = () => openFolder();
+$("phCopy").onclick = (e) => copyText($("phPath").textContent, e.currentTarget);
 
 /* Forks: how much of the game is built from linked C (decomp.dev's "linked"), next to what matches. */
 function linkedText(ov) {
@@ -548,6 +559,10 @@ function renderOverview() {
   const reaGap = S.ov.rea?.counts?.functions || 0;
   $("fnSub").textContent = `${togo.toLocaleString()} to go${c.recon ? ` · ${c.recon} reconstructed` : ""}${c.tried ? ` · ${c.tried.toLocaleString()} tried` : ""}${c.working ? ` · ${c.working} in progress` : ""}${c.asm ? ` · ${c.asm} assembly` : ""}${c.unmatchable ? ` · ${c.unmatchable} retired` : ""}${c.library ? ` · ${c.library} library` : ""}${reaGap ? ` · REA sees ${reaGap} procedures that aren't work items` : ""}`;
   const st = S.stats;
+  const files = st?.recent_sources || [];
+  $("recentFiles").hidden = S.ov.kind !== "fork" || !files.length;
+  $("recentFileList").innerHTML = files.map((f) => `<li><code>${esc(f.path)}</code>
+    <time class="muted small" title="${esc(new Date(f.modified * 1000).toLocaleString())}">${since(f.modified)}</time></li>`).join("");
   if (st) {
     const ph = st.matches_per_hour, max = Math.max(1, ...ph);
     const last3 = ph.slice(-3).reduce((a, b) => a + b, 0) / 3;

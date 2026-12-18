@@ -255,6 +255,15 @@ a.ghost, a.primary { text-decoration: none; }
 .pill-btn { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; background: var(--match-bg); color: var(--match-ink); font-size: 13px; font-weight: 500; white-space: nowrap; }
 .pill-btn.room { background: var(--move-bg); color: var(--move); }
 .pill-btn.room.off { background: var(--bg-alt); color: var(--muted); }
+.ph-location { display: flex; align-items: center; gap: 10px; margin-top: 12px; min-width: 0; }
+.ph-location button { flex: none; }
+.ph-location code { color: var(--ink-2); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
+#recentFileList code { font: 12px/1.5 var(--mono); overflow-wrap: anywhere; min-width: 0; }
+#recentFileList time { flex: none; margin-left: auto; }
+@media (max-width: 620px) {
+  .ph-location { flex-wrap: wrap; }
+  .ph-location code { order: 1; width: 100%; }
+}
 .ph-progress { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
 .ph-progress .meter { flex: 0 1 340px; }
 .ph-pct { font-size: 13px; color: var(--ink-2); white-space: nowrap; }
@@ -403,6 +412,9 @@ a.ghost, a.primary { text-decoration: none; }
 .lz-kind em { position: absolute; top: 8px; right: 8px; font: 500 10px/1 var(--mono); font-style: normal; color: var(--work); }
 .lz-body { display: grid; gap: 12px; }
 .lz-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+[data-selection] summary { cursor: pointer; color: var(--ink-2); }
+[data-selection] .lz-fields { margin: 10px 0 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+[data-selection] .field { min-width: 0; }
 .lz-fields .wide { grid-column: 1 / -1; }
 .ep-pick { display: grid; gap: 8px; }
 .ep-card { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); margin: 0 0 12px; }
