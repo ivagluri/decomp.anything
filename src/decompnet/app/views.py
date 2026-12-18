@@ -487,13 +487,16 @@ class ViewsMixin:
         proj = self._project(slug)
         f = self.store.one("SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS hi, COALESCE(SUM(attempts), 0) AS at, "
                            "COALESCE(SUM(status='matched'), 0) AS m, COALESCE(SUM(best_score), 0) AS bs, "
-                           "COALESCE(SUM(status='unmatchable'), 0) AS u, COALESCE(MAX(matched_at), 0) AS ma "
-                           "FROM functions WHERE project_id=?", proj["id"])
+                           "COALESCE(SUM(status='unmatchable'), 0) AS u, COALESCE(MAX(matched_at), 0) AS ma, "
+                           # set aside, documented, or a review's verdict (it changes only the function's meta)
+                           "COALESCE(SUM(status='asm'), 0) AS a, COALESCE(SUM(status='documented'), 0) AS d, "
+                           "COALESCE(SUM(LENGTH(meta)), 0) AS ml FROM functions WHERE project_id=?", proj["id"])
         c = self.store.one("SELECT COUNT(*) AS n, COALESCE(SUM(c.function_id * 31 + c.agent_id), 0) AS k FROM claims c "
                            "JOIN functions f ON f.id=c.function_id WHERE f.project_id=?", proj["id"])
         link = self.links.get(slug)
         remote = sorted(str(x.get("vram") or x.get("name")) + x.get("agent", "") for x in (link.claims if link else []))
-        return (f"{f['n']}.{f['hi']}.{f['at']}.{f['m']}.{f['bs']}.{f['u']}.{f['ma']}.{c['n']}.{c['k']}."
+        return (f"{f['n']}.{f['hi']}.{f['at']}.{f['m']}.{f['bs']}.{f['u']}.{f['ma']}.{f['a']}.{f['d']}.{f['ml']}."
+                f"{c['n']}.{c['k']}."
                 f"{hash(tuple(remote)) & 0xFFFFFF}")
 
     def function_diff(self, slug: str, name: str, which: str = "latest") -> dict:

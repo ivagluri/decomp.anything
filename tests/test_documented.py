@@ -149,3 +149,31 @@ def test_the_pages_try_button_documents_a_routine_on_the_track(game, tmp_path):
     assert r.status_code == 200 and not r.json()["matched"] and r.json()["text"].startswith("❌ not yet")
     r = c.post("/api/try", json={"slug": "g", "name": "Call_002_4a10", "source": "DEF wMenuOpen EQU $c0a2\n" + GOOD}, headers=h)
     assert r.json()["matched"] and r.json()["text"].startswith("✅ DOCUMENTED: ClearMenuBackground")
+    assert r.json()["name"] == "ClearMenuBackground"  # the page follows the routine to its label's name
+
+
+def test_the_pages_map_carries_the_track_and_notices_a_review(game, tmp_path, monkeypatch):
+    """/api/map sends rows as arrays under `keys`: track and sample must be among them, and a review (which changes
+    only a function's meta) must change the signature, or the page keeps showing "look over"."""
+    from starlette.testclient import TestClient
+
+    from decompnet.app.server import build
+
+    net, agent = game
+    monkeypatch.setattr(RomNetwork, "REVIEW_SAMPLE", 1.0)
+    mcp, _manager, security = build(net, tmp_path / ".decomp", 6500, "k")
+    c = TestClient(mcp.streamable_http_app(transport_security=security, host="127.0.0.1"), base_url="http://127.0.0.1:6500")
+    c.cookies.set("decomp_live", "k")
+
+    def rows():
+        d = c.get("/api/map", params={"slug": "g"}).json()
+        return d["sig"], {r[d["keys"].index("name")]: dict(zip(d["keys"], r, strict=True)) for r in d["rows"]}
+
+    sig, before = rows()
+    assert before["Call_002_4a10"]["track"] is True and not before["Call_002_5000"]["track"]
+    net.document_function(agent, "g", "Call_002_4a10", "DEF wMenuOpen EQU $c0a2\n" + GOOD)
+    sig2, after = rows()
+    assert sig2 != sig and after["ClearMenuBackground"]["sample"] is True
+    net.review_documented("g", "ClearMenuBackground", True)
+    sig3, reviewed = rows()
+    assert sig3 != sig2 and not reviewed["ClearMenuBackground"]["sample"]

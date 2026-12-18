@@ -559,7 +559,7 @@ function renderOverview() {
   $("legendDoc").hidden = !(documented || c.documented);
   const togo = S.ov.functions - S.ov.matched - documented;
   const reaGap = S.ov.rea?.counts?.functions || 0;
-  $("fnSub").textContent = `${togo.toLocaleString()} to go${documented ? ` · ${documented.toLocaleString()} routines documented${S.ov.documented_bytes ? ` (${S.ov.documented_bytes.toLocaleString()} bytes)` : ""}` : ""}${c.recon ? ` · ${c.recon} reconstructed` : ""}${c.tried ? ` · ${c.tried.toLocaleString()} tried` : ""}${c.working ? ` · ${c.working} in progress` : ""}${c.asm ? ` · ${c.asm} assembly` : ""}${c.unmatchable ? ` · ${c.unmatchable} retired` : ""}${c.library ? ` · ${c.library} library` : ""}${reaGap ? ` · REA sees ${reaGap} procedures that aren't work items` : ""}`;
+  $("fnSub").textContent = `${togo.toLocaleString()} to go${documented ? ` · ${plural(documented, "routine")} documented${S.ov.documented_bytes ? ` (${S.ov.documented_bytes.toLocaleString()} bytes)` : ""}` : ""}${c.recon ? ` · ${c.recon} reconstructed` : ""}${c.tried ? ` · ${c.tried.toLocaleString()} tried` : ""}${c.working ? ` · ${c.working} in progress` : ""}${c.asm ? ` · ${c.asm} assembly` : ""}${c.unmatchable ? ` · ${c.unmatchable} retired` : ""}${c.library ? ` · ${c.library} library` : ""}${reaGap ? ` · REA sees ${reaGap} procedures that aren't work items` : ""}`;
   const st = S.stats;
   const files = st?.recent_sources || [];
   $("recentFiles").hidden = S.ov.kind !== "fork" || !files.length;

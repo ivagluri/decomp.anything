@@ -275,7 +275,8 @@ def register(ctx: ServerContext) -> None:
         return JSONResponse({"job": jobs.start("import", work)})
 
     MAP_KEYS = ("name", "vram", "size", "insns", "unit", "kind", "path", "child", "status", "best", "attempts",
-                "hits", "agent", "matched_at", "matched_by")
+                "hits", "agent", "matched_at", "matched_by",
+                "track", "sample")  # the assembly track (Game Boy): a routine to document, a documented one to look over
 
     @mcp.custom_route("/api/map", methods=["GET"])
     async def api_map(request: Request) -> Response:

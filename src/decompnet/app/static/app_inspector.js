@@ -209,9 +209,10 @@ async function refreshFn(first) {
         verdict(false, t);
       };
     };
+    $("tryBtn").textContent = d.track ? "Check assembly" : "Compile and compare";
     $("fnAsm").innerHTML = highlightAsm(d.asm);
     const lang = S.ov.kind === "analysis" ? "" : (S.ov.source_language || "C");
-    const kinds = { matched: lang ? `Matching ${lang}` : "Matching source", documented: "Documented assembly", asm_draft: "Draft that rebuilds it: name it, comment it, then Try", reconstructed: `Reconstructed ${lang || "code"} (unverified)`, best: "Best attempt so far", latest: S.ov.kind === "fork" ? "In the source now" : "Latest attempt", draft: "Machine draft (m2c)" };
+    const kinds = { matched: lang ? `Matching ${lang}` : "Matching source", documented: "Documented assembly", asm_draft: "Draft that rebuilds it: name it, comment it, then Check assembly", reconstructed: `Reconstructed ${lang || "code"} (unverified)`, best: "Best attempt so far", latest: S.ov.kind === "fork" ? "In the source now" : "Latest attempt", draft: "Machine draft (m2c)" };
     $("fnSrcKind").textContent = kinds[d.source_kind] || (d.track ? "Not documented yet: write it in RGBDS assembly" : lang ? `No ${lang} yet` : "No source yet");
     if (!S.editDirty || first) setEditor(d.source || "", d);
     $("copySrc").onclick = () => copyText($("fnEdit").value);
@@ -263,10 +264,22 @@ async function tryIt() {
   const name = S.fn, source = $("fnEdit").value, msg = $("tryMsg");
   if (!name || !source.trim() || $("tryBtn").disabled) return;
   $("tryBtn").disabled = true;
-  msg.hidden = false; msg.className = "try-msg"; msg.textContent = "Compiling…";
+  const track = !!(S.fnDetail && S.fnDetail.track);  // the assembly track: the text goes to its judge, not a compiler
+  msg.hidden = false; msg.className = "try-msg"; msg.textContent = track ? "Checking…" : "Compiling…";
   try {
     const r = await api("/api/try", { method: "POST", body: { slug: S.slug, name, source } });
-    if (r.matched) {
+    if (track) {
+      S.myClaim = r.matched ? null : name;
+      msg.className = "try-msg " + (r.matched ? "ok" : "bad");
+      msg.textContent = r.matched ? "Documented: it rebuilds byte for byte, with names. Saved, credited to you."
+        : r.text.split("\n").slice(0, 12).join("\n");
+      if (r.matched) toast(`<code>${esc(r.name || name)}</code>&nbsp;documented by you`, "match", true);
+      if (r.matched && r.name && r.name !== name) {  // it took its label's name: follow it, the old one is gone
+        S.editDirty = false;
+        location.hash = `#/p/${S.slug}/functions/${encodeURIComponent(r.name)}`;
+        return;
+      }
+    } else if (r.matched) {
       S.myClaim = null;
       msg.className = "try-msg ok"; msg.textContent = "Byte-identical. Saved as a match, credited to you.";
       toast(`<code>${esc(name)}</code>&nbsp;matched by you`, "match", true);

@@ -124,9 +124,12 @@ def register(ctx: ServerContext) -> None:
         agent, _ = net.local_agent("you")
         name, source = str(data.get("name", "")), str(data.get("source", ""))
         if not net.fork_slug(slug) and net._on_asm_track(name, slug):  # the assembly track: its judge, not a compiler
+            fid = net._function(name, slug)["id"]
             text = net.document_function(agent, slug, name, source)
             done = text.startswith("✅")
-            return {"score": 0 if done else None, "matched": done, "text": text[-4000:]}
+            now = net.store.one("SELECT name FROM functions WHERE id=?", fid)  # accepted, it takes its label's name
+            return {"score": 0 if done else None, "matched": done, "text": text[-4000:],
+                    "name": now["name"] if now else name}
         res = net.attempt(agent, name, source, slug)
         return {"score": res["score"], "matched": res["matched"], "text": res["text"][-4000:]}
 
