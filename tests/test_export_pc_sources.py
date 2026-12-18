@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -32,7 +31,7 @@ def project(tmp_path, platform, language="C", bits=64, body=BODY):
                                                                                        else "gcc-linux")
     tid = prefix + ("-x86" if bits == 32 else "-x86_64")
     tc = toolchains.get(tid)
-    compiler = shutil.which(tc.cmd[0])
+    compiler = toolchains.system_binary(tc)  # (the Linux ones only on x86-64 Linux)
     if not compiler:
         pytest.skip(f"needs {tc.cmd[0]}")
     if platform == "linux" and bits == 32:

@@ -1,14 +1,14 @@
 """Version-to-version comparison for PC programs: same, changed, added and removed functions."""
 
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from decompnet import toolchains
 from decompnet.rom import bincompare
 
-CC = shutil.which("gcc")
+CC = toolchains.system_binary(toolchains.get("gcc-linux-x86_64"))  # x86-64 Linux gcc: none on a Mac
 pytestmark = pytest.mark.skipif(CC is None, reason="needs gcc")
 
 

@@ -14,8 +14,8 @@ from decompnet import toolchains
 from decompnet.app.engine import RomNetwork
 from decompnet.rom import detect, elfexe
 
-CC = shutil.which("gcc")
-CXX = shutil.which("g++")
+CC = toolchains.system_binary(toolchains.get("gcc-linux-x86_64"))  # x86-64 Linux gcc: none on a Mac
+CXX = toolchains.system_binary(toolchains.get("gxx-linux-x86_64"))
 # A real program keeps its unwind tables (.eh_frame): that is what splits a stripped one. They don't change code.
 FLAGS = [f for f in toolchains.get("gcc-linux-x86_64").flags if f != "-fno-asynchronous-unwind-tables"]
 

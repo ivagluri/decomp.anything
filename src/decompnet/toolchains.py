@@ -92,7 +92,8 @@ class Toolchain:
     @property
     def supported(self) -> bool:
         """Whether this toolchain can be installed on this computer (on Windows, Linux ones through WSL 2)."""
-        return (self.system or bool(self.git) or bool(self.npm) or bool(self.pip) or bool(self.parts_for())
+        system = self.system and (self.platform != "Linux" or current_platform() == "linux-x86_64")  # (see system_binary)
+        return (system or bool(self.git) or bool(self.npm) or bool(self.pip) or bool(self.parts_for())
                 or self.via_wsl or self.via_container)
 
 
@@ -239,7 +240,9 @@ def _windows_dirs() -> list[Path]:
 def system_binary(tc: Toolchain) -> Path | None:
     """The host compiler/tool itself. PATH first, then common Windows install folders (MSYS2, WinLibs, LLVM)."""
     command = tc.cmd[0] if tc.cmd else ""
-    if not command or (sys.platform == "win32" and tc.platform == "Linux"):
+    if not command or (tc.platform == "Linux" and current_platform() != "linux-x86_64"):
+        # a Linux x86 compiler is the host's gcc/clang only on x86-64 Linux: a Mac's `gcc` is clang building
+        # Mach-O for arm64, and Windows' would be MinGW
         return None
     found = shutil.which(command)
     if found:

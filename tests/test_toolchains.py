@@ -238,3 +238,18 @@ def test_toolchain_list_says_per_tool_what_this_computer_can_do(monkeypatch, cap
     at = lines[0].index("state")
     states = {line.split()[0]: line[at:at + 10].strip() for line in lines[1:6]}
     assert states == {"a": "installed", "b": "no build", "c": "via Docker", "d": "via WSL", "e": "-"}
+
+
+@pytest.mark.parametrize("host,found", [("linux-x86_64", True), ("macos-arm64", False), ("linux-aarch64", False),
+                                        ("windows-x86_64", False)])
+def test_a_linux_x86_compiler_is_the_hosts_only_on_x86_64_linux(monkeypatch, host, found):
+    """A Mac's `gcc` is clang building Mach-O for arm64: it must not stand in for "GCC (x86-64 Linux)"."""
+    from decompnet import toolchains
+
+    monkeypatch.setattr(toolchains, "current_platform", lambda: host)
+    monkeypatch.setattr(toolchains.shutil, "which", lambda name: f"/usr/bin/{name}")
+    for tid in ("gcc-linux-x86_64", "clang-linux-x86"):
+        tc = toolchains.get(tid)
+        assert (toolchains.system_binary(tc) is not None) is found
+        assert tc.supported is found
+    assert toolchains.system_binary(toolchains.get("rizin")) is not None  # other system tools are unaffected

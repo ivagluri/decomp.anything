@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from decompnet import coffobj
+from decompnet import coffobj, toolchains
 from decompnet.rom import match_x86
 from decompnet.rom.symbols import Symbol, SymbolTable
 
@@ -87,7 +87,8 @@ def test_coff_unknown_symbol_cannot_match_a_zero_displacement():
     assert any("`wrong` is not a known symbol" in p for p in result.problems)
 
 
-@pytest.mark.skipif(shutil.which("gcc") is None, reason="needs gcc")
+@pytest.mark.skipif(toolchains.system_binary(toolchains.get("gcc-linux-x86_64")) is None,
+                    reason="needs an x86-64 Linux gcc")
 def test_elf_unknown_symbol_cannot_match_a_zero_displacement(tmp_path):
     source, obj = tmp_path / "call.c", tmp_path / "call.o"
     source.write_text("extern int wrong(void); int get(void) { return wrong(); }\n")

@@ -1,10 +1,10 @@
 import shutil
-import sys
 import time
 from pathlib import Path
 
 import pytest
 
+from decompnet import toolchains
 from decompnet.compiler import SourceRejected, check_source
 from decompnet.network import Network, NetworkError
 from decompnet.project import import_project
@@ -13,7 +13,7 @@ from .solutions import SOLUTIONS, WRONG_CLAMP
 
 DEMO = Path(__file__).resolve().parent.parent / "projects" / "demo"
 # projects/demo is a toy x86-64 game built with the computer's own gcc into ELF objects: Linux only
-HOST_GCC = sys.platform != "win32" and shutil.which("gcc") is not None
+HOST_GCC = toolchains.system_binary(toolchains.get("gcc-linux-x86_64")) is not None  # (none on Windows or a Mac)
 needs_host_gcc = pytest.mark.skipif(not HOST_GCC, reason="projects/demo needs a Linux gcc (x86-64 ELF)")
 
 
@@ -161,7 +161,6 @@ def test_export(net, agents, tmp_path):
 
 
 def test_projects_need_a_lawful_basis(tmp_path):
-    import shutil
 
     from decompnet.project import ProjectRejected
 

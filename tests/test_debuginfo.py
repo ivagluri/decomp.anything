@@ -7,10 +7,11 @@ from typing import ClassVar
 
 import pytest
 
+from decompnet import toolchains
 from decompnet.rom import debuginfo, pe
 from decompnet.rom.symbols import Symbol
 
-CC = shutil.which("gcc")
+CC = toolchains.system_binary(toolchains.get("gcc-linux-x86_64"))  # x86-64 Linux gcc: none on a Mac
 CLANG_CL = shutil.which("clang-cl")
 LLD_LINK = shutil.which("lld-link")
 PDBUTIL = shutil.which("llvm-pdbutil")
