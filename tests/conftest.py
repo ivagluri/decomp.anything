@@ -73,3 +73,12 @@ def pytest_sessionfinish(session, exitstatus):
         for line in lines:
             reporter.write_line(line, red=True)
     session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.fixture(autouse=True)
+def _no_tool_downloads(monkeypatch):
+    """Importing a Game Boy or NES game installs its missing tools in the app; in tests that would download them.
+    Tests use what is installed (CI installs the pinned ones first) and skip what needs a tool that isn't there."""
+    from decompnet.app.banked import BankedMixin
+
+    monkeypatch.setattr(BankedMixin, "auto_install_tools", False)

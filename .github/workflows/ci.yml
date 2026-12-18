@@ -122,10 +122,15 @@ jobs:
           path: |
             .ci-toolchains/gcc-2.7.2-kmc
             .ci-toolchains/objdiff-cli
+            .ci-toolchains/gbdk-2020
+            .ci-toolchains/rgbds
+            .ci-toolchains/mgbdis
+            .ci-toolchains/cc65
           key: toolchains-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/decompnet/toolchains.toml') }}
       - name: Install pinned decompilation tools and build demo fixtures
         run: |
-          for tool in gcc-2.7.2-kmc objdiff-cli m2c; do
+          # gbdk-2020, rgbds, mgbdis and cc65 (built from its source): the Game Boy and NES lanes' tests
+          for tool in gcc-2.7.2-kmc objdiff-cli m2c gbdk-2020 rgbds mgbdis cc65; do
             uv run --no-sync decompnet toolchain install "$tool"
             uv run --no-sync decompnet toolchain path "$tool"
           done
@@ -208,7 +213,7 @@ jobs:
   macos:
     name: Apple Silicon compilers
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,7 +228,7 @@ jobs:
       - name: Check Apple Silicon and install native toolchains
         run: |
           test "$(uname -m)" = arm64
-          for tool in gcc-2.7.2-kmc gcc-2.7.2-psx gcc-2.8.1-psx agbcc luvdis m2c objdiff-cli; do
+          for tool in gcc-2.7.2-kmc gcc-2.7.2-psx gcc-2.8.1-psx agbcc luvdis m2c objdiff-cli gbdk-2020 rgbds mgbdis cc65; do
             uv run --no-sync decompnet toolchain install "$tool"
           done
       - name: Compare Linux outputs and rebuild the GBA demo
@@ -235,6 +240,12 @@ jobs:
           cp src/decompnet/app/static/demo/demo-quest-64.z64 projects/demo-rom/build/
           uv run --no-sync pytest -ra tests/test_bridge.py tests/test_fork_judge.py tests/test_fork_link.py tests/test_forks.py
           uv run --no-sync pytest -ra tests/test_period_compilers.py -k 'n64 or m2c'
+      - name: Game Boy and NES lanes with native tools
+        run: |
+          uv run --no-sync pytest -ra tests/test_gb.py tests/test_gb_asm.py tests/test_gb_hw.py tests/test_gb_map.py \
+            tests/test_gb_toolchain.py tests/test_gb_set_aside.py tests/test_export_gb.py tests/test_documented.py \
+            tests/test_asm_track.py tests/test_mos6502.py tests/test_nes.py tests/test_nes_asm.py tests/test_nes_engines.py \
+            tests/test_nes_documented.py tests/test_export_nes.py tests/test_nes_sms_set_aside.py
 
   windows:
     name: Windows host behavior
