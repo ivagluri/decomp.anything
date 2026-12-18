@@ -735,7 +735,10 @@ class Manager:
         s.http = client  # stop() closes this, so a long local generation doesn't keep the session alive
         try:
             with client:
-                window = context_window(client, base, s.options, s.stop)
+                notes: list[str] = []
+                window = context_window(client, base, s.options, s.stop, notes)
+                for note in notes:
+                    s.push("info", note)
                 s.push("info", f"session {s.runs}: {model} via {base} ({window // 1000}K tokens of context)")
                 budget = int(window * 0.7) - _tokens(schema)  # room for the reply and the tools' definitions
                 for _step in range(int(s.options.get("max_steps", 120))):
@@ -942,26 +945,35 @@ def _request_or_stop(stop: threading.Event, client, method: str, url: str, **kwa
     return box.get("response")
 
 
-def context_window(client, base: str, options: dict, stop: threading.Event | None = None) -> int:
-    """The model's context in tokens: what the user set, else what a llama.cpp server reports (/props), else a
-    guess (local servers often run small contexts)."""
+def context_window(client, base: str, options: dict, stop: threading.Event | None = None,
+                   notes: list[str] | None = None) -> int:
+    """The model's context in tokens: what the user set, else what a llama.cpp server reports (/props, asked with
+    the endpoint's key like every other request), else a guess (local servers often run small contexts). Why it
+    fell back to the guess goes in `notes`, for the session's feed."""
     try:
         if int(options.get("context_tokens") or 0) >= 2048:
             return int(options["context_tokens"])
     except (TypeError, ValueError):
         pass
     if is_local(base):
+        props = re.sub(r"/v1$", "", base) + "/props"
+        headers = _api_headers(options)  # a server behind a key answers /props with 401 without it
+        why = "no answer"
         try:
             r = (
-                _request_or_stop(stop, client, "get", re.sub(r"/v1$", "", base) + "/props", timeout=5)
+                _request_or_stop(stop, client, "get", props, headers=headers, timeout=5)
                 if stop
-                else client.get(re.sub(r"/v1$", "", base) + "/props", timeout=5)
+                else client.get(props, headers=headers, timeout=5)
             )
             n = (r.json().get("default_generation_settings") or {}).get("n_ctx") if r is not None and r.status_code == 200 else None
             if isinstance(n, int) and n >= 2048:
                 return n
-        except (httpx.HTTPError, ValueError, AttributeError):
-            pass
+            why = f"HTTP {r.status_code}" if r is not None and r.status_code != 200 else "no n_ctx in its answer"
+        except (httpx.HTTPError, ValueError, AttributeError) as e:
+            why = type(e).__name__
+        if notes is not None:
+            notes.append(f"couldn't read the model's context size from {props} ({why}): assuming 16K tokens. "
+                         "If it has more, set it in Agents & models")
         return 16384
     return 128000
 

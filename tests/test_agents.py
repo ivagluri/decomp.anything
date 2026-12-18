@@ -266,3 +266,24 @@ def test_stopping_an_api_agent_aborts_the_request_in_flight(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_context_size_is_asked_with_the_endpoints_key_and_a_fallback_says_why():
+    """A llama.cpp server behind a key answers /props with 401 without it: the context size was read as unknown and
+    16K assumed silently, on a server running 256K."""
+    import httpx
+
+    from decompnet.app.agents import context_window
+
+    def server(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("Authorization") != "Bearer k":
+            return httpx.Response(401, json={"error": {"message": "missing or wrong API key"}})
+        return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 262144}})
+
+    client = httpx.Client(transport=httpx.MockTransport(server))
+    base = "http://192.168.1.2:8081/v1"
+    notes: list[str] = []
+    assert context_window(client, base, {"api_key": "k"}, notes=notes) == 262144 and notes == []
+    assert context_window(client, base, {}, notes=notes) == 16384
+    assert "HTTP 401" in notes[0] and "Agents & models" in notes[0]
+    assert context_window(client, base, {"context_tokens": 32768}) == 32768  # a set size wins
