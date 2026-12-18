@@ -233,6 +233,9 @@ def register(ctx: ServerContext) -> None:
             (lambda s, r, d: net.preview_compiler(s, str(d.get("toolchain", "")), d.get("flags") or None), ["POST"]),
         "/api/project/recheck": (lambda s, r, d: net.recheck_project(s), ["POST"]),
         "/api/boundaries/repair": (lambda s, r, d: net.repair_boundaries(s), ["POST"]),
+        # the assembly track: a person's look at a documented routine picked for review (right, or sent back with why)
+        "/api/documented/review": (lambda s, r, d: net.review_documented(s, str(d.get("function", "")), d.get("ok") is True,
+                                                                          str(d.get("note", ""))), ["POST"]),
         "/api/export": (p_export, ["POST"]), "/api/open": (p_open, ["POST"]),
         "/api/ide": (p_ide, ["POST"]),
         "/api/delete": (p_delete, ["POST"]), "/api/agents/manual": (p_manual, ["POST"]),

@@ -111,3 +111,24 @@ def test_a_person_looks_over_a_documented_routine(game, monkeypatch):
     assert fn["status"] == "asm" and "ClearMenuBackground:" in fn["best_source"] and fn["matched_source"] is None
     assert "sent back from review" in net.store.one("SELECT text FROM notes WHERE function_id=? ORDER BY id DESC", fn["id"])["text"]
     assert "Best attempt so far" in net.get_function("ClearMenuBackground", "g")
+
+
+def test_a_person_reviews_through_the_page(game, tmp_path, monkeypatch):
+    """The page's review buttons: POST /api/documented/review, right or sent back with why."""
+    from starlette.testclient import TestClient
+
+    from decompnet.app.server import build
+
+    net, agent = game
+    monkeypatch.setattr(RomNetwork, "REVIEW_SAMPLE", 1.0)
+    net.document_function(agent, "g", "Call_002_4a10", "DEF wMenuOpen EQU $c0a2\n" + GOOD)
+    mcp, _manager, security = build(net, tmp_path / ".decomp", 6498, "k")
+    c = TestClient(mcp.streamable_http_app(transport_security=security, host="127.0.0.1"), base_url="http://127.0.0.1:6498")
+    c.cookies.set("decomp_live", "k")
+    h = {"X-Decomp": "1"}
+    r = c.post("/api/documented/review", json={"slug": "g", "function": "ClearMenuBackground", "ok": False, "note": "no"},
+               headers=h)
+    assert r.status_code >= 400 and "what's wrong" in r.text
+    r = c.post("/api/documented/review", json={"slug": "g", "function": "ClearMenuBackground", "ok": True}, headers=h)
+    assert r.status_code == 200 and r.json()["status"] == "documented"
+    assert not net.function_detail("g", "ClearMenuBackground")["sample"]
