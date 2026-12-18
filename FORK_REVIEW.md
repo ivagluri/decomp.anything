@@ -2,6 +2,35 @@
 
 Review snapshot, 17 December 2026. Keep [giveen](https://github.com/giveen/decomp.anything/commit/a37f31b9d77cfa800963e4fcdb66f4201a2adc37) as the integration base. It already contains the archived [final upstream revision](https://github.com/i12bp8/decomp.wtf/commit/575b4a30ed481ff5497dfb9ce4f599368a95a04a), plus 163 commits including REA, project recovery, Windows and CI work. Preserve the browser UI, Linux and WSL. Make Apple Silicon the first tested Mac host. Track Intel compatibility separately.
 
+## Handoff at d36dda3
+
+Resume on the local branch `integration/macos-first` in this checkout. The public giveen base lacks the three commits below. For another machine, transfer the branch with its Git history. The review file alone does not contain the changes. Keep project data, ROMs and endpoint credentials on the original Mac.
+
+| Local commit | What changed | Evidence and limits |
+| --- | --- | --- |
+| `31b743f` | Apple Silicon tools and selected ports listed below | All 16 compiler outputs matched the Linux references on Apple Silicon when rechecked at `d36dda3`. This covers four synthetic inputs, including assembly only for agbcc. |
+| `4410dd6` | Folder controls, recent sources and local helper selection | Chrome demo verified path copying, source display and launcher options with a simulated start. Tests cover automatic claims and saved options. A live helper restart was not tested. |
+| `d36dda3` | Saved endpoint connection test | Chrome passed against a temporary local chat server. Automated tests cover authentication failure, timeout, invalid responses and saved address selection. The new button has not been tested against the user's server. |
+
+### Resume and verify
+
+From the repository root on Apple Silicon, use the locked environment. On a fresh Mac, follow the [tool installation instructions](README.md) after syncing dependencies and before running the compiler check. The last command opens a disposable project workspace. The normal launcher uses `~/Decomp` unless `DECOMP_HOME` overrides it and may resume saved helpers. Use the bundled demo for testing.
+
+```sh
+git status -sb
+git log -4 --oneline
+uv sync --locked --group dev
+uv run python tools/ci/check_mac_compilers.py
+uv run pytest -q -rs tests/test_{helper_selection,app_server,agents,endpoints,claims,forks,fork_parts,engine_parts,fork_judge,fork_sync,hostenv,app_js,app_engine,fork_link,fork_rooms}.py
+DECOMP_HOME="$(mktemp -d)" uv run decomp
+```
+
+The test command uses zsh or Bash. At `d36dda3`, 121 passed and 28 skipped due to missing demo ROM or build prerequisites and Ghidra/Java requirements. Ruff and JavaScript syntax checks passed. Pyright stayed at the existing 35-error baseline. Full CI, Intel Mac, Windows/WSL and PS2 execution under Docker remain unverified for this branch.
+
+### Next task
+
+Compare the two 8-bit branches before porting code. Their shared tip is `532ae41ff9414317c6b2470cdfa98c36c85e08fd`. The pinned SynapticDreams and talentoscope heads linked below each have 39 additional commits. Fetch both histories into a separate review checkout if the objects are absent. Run `git log --left-right --cherry-pick --oneline c5d3dd39...529be387` and map shared import, export and test dependencies before choosing the first platform. Bring over one platform at a time. Verify a small fixture imports, exports and rebuilds byte-for-byte on the Mac. Track documented assembly, successful reassembly and matched C separately.
+
 ## Integration branch
 
 The `integration/macos-first` branch implements a first set of ports. The rest of the review below records the original assessment and remaining opportunities.
@@ -28,7 +57,7 @@ The separate Swift app, PS1 and PS2 port runtimes, new 8-bit platform engines, a
 3. **Connection feedback (implemented).** Agents & models shows the saved host and port. Test connection sends a short chat request for the saved model and displays the result inline. It sends no project data. This checks chat access only. Tool support and context capacity still depend on the server.
 4. **Platform integrations.** Compare the common 8-bit history first, then test each platform's import and rebuild before enabling it. Keep the Swift client and console port runtimes separate from the cross-platform backend.
 
-## What would merge?
+## Historical merge trials against giveen
 
 Each row compares the indicated head independently against giveen. Commits count all commits after the archived tip for the five requested decomp.wtf forks. Files are changes since the merge base. Conflicts count Git conflict reports from a trial merge, which can miss incompatible behavior even when text merges cleanly.
 
@@ -40,7 +69,7 @@ Each row compares the indicated head independently against giveen. Commits count
 | [OMGitsMatt45](https://github.com/OMGitsMatt45/decomp.wtf/commit/b4cc422738341b14e542b7fa0b225c05a5927d26) | 848 | 1,130 | 66 | Review [DS import and ARM/Thumb handling](https://github.com/OMGitsMatt45/decomp.wtf/commit/2e09e46609c3ec701dedb0035fbb0e5206def432) and WSL fixes independently. Isolate native Windows tooling and the large PS2 C++/graphics runtime from the Python app. |
 | [eparadis](https://github.com/eparadis/decomp.wtf/commit/85356146dd1cc3eb4189c204963ac45dbd45ce2e) | 3 | 5 | 1 | Only README conflicts. Adapt embedded firmware and DOS reconstruction notes for the existing analysis workflow. Preserve attribution and skip the replacement front page. |
 
-## First integration series
+## Original porting proposals and remaining checks
 
 1. **Mac startup and analysis.** The current [host detection](src/decompnet/hostenv.py), [launcher](src/decompnet/app/launcher.py) and [service](src/decompnet/app/service.py) already have Mac paths. Run from a checkout first. Replace the blanket x86 warning in [setup](src/decompnet/app/cli.py) and [toolchain status](src/decompnet/toolchains.py) with per-tool availability. An arm64 registry entry alone doesn't prove a binary runs natively. Adapt [system certificate support](https://github.com/valenvivaldi/decomp.wtf/commit/85f205327bda02dd664c1c925e83af31f6549c03) and regenerate the lock. Its isolated trial conflicted only in uv.lock. Test a clean start, browser open, import, MCP connection and shutdown with Docker absent. Check launcher and updater destinations before distributing an app.
 2. **Native matching.** Compare ianderse's [PS1 GCC](https://github.com/ianderse/decomp.wtf/commit/72718661ed534975dc10da29f42c093e4ac6169b), [binutils](https://github.com/ianderse/decomp.wtf/commit/e87d34b768ad211bb1994ddbfe2b7812cd467c89) and [KMC GCC](https://github.com/ianderse/decomp.wtf/commit/589de11ea07c60c6da5cfb79e2009abd17bf9a2e) against [Nexhas28's source builds and verification scripts](https://github.com/Nexhas28/decomp.wtf/tree/884352616c12f9b86bd86c71f166d62ccbb54bdf/macos/toolchains), especially its GBA agbcc. Choose one verified build per tool and host in [toolchains.toml](src/decompnet/toolchains.toml). Preserve existing pins for other hosts. Verify source, checksums and redistribution terms before shipping binaries. Compare objects from the same source, flags and paths against Linux, covering floating constants, diagnostics, and representative functions. Fail on one-sided crashes as well as byte differences. Keep [PS1 maspsx changes](https://github.com/ianderse/decomp.wtf/commit/7c50de8fd362ceb13e59dd7c71127227601b9c00) separate so a change of assembler cannot conceal a compiler regression.
@@ -61,4 +90,4 @@ For ongoing maintenance, record donor SHA, local commit, tests and deliberate om
 
 GitHub returned 331 direct fork records for the original and 25 for giveen. The quick scan used push dates later than fork creation to prioritize branch inspection, including non-default branches. This can miss nested forks, independent copies and changes outside that filter. Merge trials used a temporary bare repository and Git merge-tree. Individual commit trials used giveen's tree with the donor commit's parent as the synthetic base.
 
-On macos-arm64, an isolated archive of a37f31b9 with locked dev dependencies passed 18 tests across test_hostenv.py, test_toolchains.py and test_wsl.py. Six skipped for missing KMC GCC, zstandard, or Linux with a cached EE-GCC archive. The registry listed runtime-i386, ee-gcc-2.96, agbcc, upx, wabt, kuna and adb as unsupported on this host. No donor binaries were executed during the initial assessment. Full app startup, compiler parity, container execution and the full CI suite remain unverified.
+On macos-arm64, an isolated archive of a37f31b9 with locked dev dependencies passed 18 tests across test_hostenv.py, test_toolchains.py and test_wsl.py. Six skipped for missing KMC GCC, zstandard, or Linux with a cached EE-GCC archive. The registry listed runtime-i386, ee-gcc-2.96, agbcc, upx, wabt, kuna and adb as unsupported on this host. No donor binaries were executed during the initial assessment. At that baseline, app startup, compiler parity, container execution and full CI were unverified. See the handoff above for subsequent results.
