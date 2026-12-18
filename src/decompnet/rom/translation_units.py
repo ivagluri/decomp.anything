@@ -11,6 +11,7 @@ from elftools.elf.elffile import ELFFile
 
 from ..compiler import MAX_SOURCE_BYTES
 from ..elfobj import _function_symbols
+from ..project import compiler_settings
 from . import match
 from .psyqsym import basename
 
@@ -107,6 +108,10 @@ def apply(net, proj, out: Path, image: bytes, functions: list[dict], rows: dict,
         original = [rows[(f['rom'], f['vram'])] for f in members]
         if any(f['name'] != row['name'] for f, row in zip(members, original, strict=False)):
             report['reason'] = 'splitter and project names differ; preserve individual objects'
+            continue
+        cfg = json.loads(proj['config'] or '{}') if 'config' in proj else {'compiler': {}}
+        if len({json.dumps(compiler_settings(cfg, r['unit'], r['name']), sort_keys=True) for r in original}) != 1:
+            report['reason'] = 'members use different compiler settings'
             continue
         included = [re.match(r'#include "([^"]+)"', (out / f['src']).read_text(encoding='utf-8')) for f in members]
         headers = {m[1] if m else None for m in included}

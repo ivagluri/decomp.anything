@@ -51,27 +51,44 @@ def load_config(root: Path) -> dict:
         return tomllib.load(f)
 
 
-def compiler_settings(cfg: dict, unit: str | None = None) -> dict:
-    """A unit's compiler settings, its overrides applied, without changing the stored project configuration (the
-    Master System export records them). A different toolchain starts with its own command and default flags unless
-    the unit supplies them; other settings are inherited from the project."""
+def compiler_settings(cfg: dict, unit: str | None = None, function: str | None = None) -> dict:
+    """A function's compiler settings: the project's, then its unit's override, then its own override
+    (`compiler.functions[name]`), without changing the stored project configuration (the Master System export
+    records them). A different toolchain starts with its own command and default flags unless the override supplies
+    them (and a function moved to another toolchain does not carry an ASPSX version along); other settings are
+    inherited from the project."""
     base = cfg["compiler"]
-    settings = {k: v for k, v in base.items() if k != "units"}
+    settings = {k: v for k, v in base.items() if k not in ("units", "functions")}
     override = base.get("units", {}).get(unit, {}) if unit is not None else {}
     if override.get("toolchain", settings.get("toolchain")) != settings.get("toolchain"):
         settings.pop("cmd", None)
         settings.pop("flags", None)
     settings.update(override)
+    own = base.get("functions", {}).get(function, {}) if function is not None else {}
+    if own:
+        if own.get("toolchain", settings.get("toolchain")) != settings.get("toolchain"):
+            for key in ("cmd", "flags", "aspsx"):
+                settings.pop(key, None)
+        settings.update(own)
     return settings
 
 
-def compiler_config(root: Path, cfg: dict, unit: str | None = None) -> CompilerConfig:
+def function_compiler(cfg: dict, unit: str | None, function: str) -> dict | None:
+    """What a function's own override makes of its compiler (toolchain, flags, ASPSX version), for an exported
+    build.json to record; None when the function has no override of its own."""
+    if function not in cfg["compiler"].get("functions", {}):
+        return None
+    settings = compiler_settings(cfg, unit, function)
+    return {k: settings[k] for k in ("toolchain", "flags", "aspsx") if k in settings}
+
+
+def compiler_config(root: Path, cfg: dict, unit: str | None = None, function: str | None = None) -> CompilerConfig:
     """Build the sandboxed compile command for a project.
 
     Either `cmd` (a full command with {src} {obj} {include} placeholders) or `toolchain` (a registry id,
     see toolchains.toml) plus optional `flags`. With a toolchain, `{tc}` expands to its install directory,
     which is mounted read-only into the sandbox together with any runtime it requires."""
-    c = compiler_settings(cfg, unit)
+    c = compiler_settings(cfg, unit, function)
     ro_paths = [str((root / p).resolve()) for p in c.get("ro_paths", [])]
     runtime32 = None
     dirs: tuple[Path, ...] = ()

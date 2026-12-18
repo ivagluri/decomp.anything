@@ -25,6 +25,7 @@ import yaml
 
 from ..elfobj import list_functions
 from ..limits import capped
+from ..project import function_compiler
 from . import match
 from .export_sources import isolated_source
 from .symbols import AUTO_NAME
@@ -225,9 +226,11 @@ def export_rom(net, slug: str, out: Path, log=print, translation_units: list[dic
         src = out / "src" / f["seg"] / f"{f['name']}.c"
         src.parent.mkdir(parents=True, exist_ok=True)
         include = "common.h" if not unit else f"common_{unit}.h"
-        if platform == "psx" and enabled(cfg, row["unit"]) != enabled(cfg, unit or None):
-            include = f"common_profile_{hashlib.sha256((row['unit'] or '').encode()).hexdigest()[:16]}.h"
-            unit_prefix = '#include "psx_gte.h"\n' if enabled(cfg, row["unit"]) else ""
+        own_gte = platform == "psx" and enabled(cfg, row["unit"], row["name"])
+        if platform == "psx" and own_gte != enabled(cfg, unit or None):
+            key = f"{row['unit'] or ''}|{own_gte}"
+            include = f"common_profile_{hashlib.sha256(key.encode()).hexdigest()[:16]}.h"
+            unit_prefix = '#include "psx_gte.h"\n' if own_gte else ""
             (out / "include" / include).write_text(unit_prefix + hdr, encoding="utf-8")
         src.write_text(f'#include "{include}"\n\n{source.strip()}\n', encoding="utf-8")
         f["kind"] = "c"
@@ -302,6 +305,8 @@ def export_rom(net, slug: str, out: Path, log=print, translation_units: list[dic
                  "vram": f["vram"], "rom": f["rom"], "asm": f["asm"]}
         if f["kind"] == "c":
             entry["c"] = f["src"]
+            if (own_compiler := function_compiler(cfg, f["unit"], f["name"])) is not None:
+                entry["compiler"] = own_compiler  # build.py compiles this function with its own settings
             entry["own"] = {sec: base for (obj, sec, base) in private if obj == f["obj"]} if f.get("own_owner", True) else {}
             if f.get("translation_unit"):
                 entry.update({"translation_unit": f["translation_unit"], "text_base": f["text_base"],

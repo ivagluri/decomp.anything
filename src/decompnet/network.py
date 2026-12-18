@@ -250,11 +250,11 @@ class Network:
         return compile_source(compiler_config(root, json.loads(proj["config"])), header, source)
 
     def _compile_function(self, proj, fn, header: str, source: str):
-        """Compile with the settings of the function's source unit (the project's own, or that unit's override)."""
+        """Compile with the function's settings: the project's own, its source unit's override, or its own override."""
         cfg = json.loads(proj["config"] or "{}")
         if not cfg.get("compiler"):  # nothing to resolve: the project compiles by its own means
             return self._compile(proj, header, source)
-        selected = compiler_settings(cfg, fn["unit"])
+        selected = compiler_settings(cfg, fn["unit"], fn["name"])
         effective = dict(proj) | {"config": json.dumps(cfg | {"compiler": selected})}
         return self._compile(effective, header, source)
 
@@ -399,7 +399,7 @@ class Network:
                  f"context.h v{ctx['version']} ({len(ctx['header'].splitlines())} lines)"]
         cfg = json.loads(proj["config"] or "{}")
         if cfg.get("compiler"):
-            compiler = compiler_settings(cfg, fn["unit"])
+            compiler = compiler_settings(cfg, fn["unit"], fn["name"])
             flags = compiler.get("flags", toolchains.get(compiler["toolchain"]).flags if compiler.get("toolchain") else [])
             lines.append(f"compiler {compiler.get('toolchain', 'project command')}, flags: {' '.join(flags)}")
             if cfg.get("platform") == "psx":

@@ -513,7 +513,7 @@ class RomNetwork(
             return self._rea_seed(fn, proj)
         if fn["seed"] is not None or not seeds.available():
             return fn["seed"]
-        tc = compiler_settings(self.cfg(proj), fn["unit"])["toolchain"]
+        tc = compiler_settings(self.cfg(proj), fn["unit"], fn["name"])["toolchain"]
         asm = self._asm_text(fn, proj)
         data_asm = None
         if "jtbl_" in fn["asm"]:
@@ -646,7 +646,7 @@ class RomNetwork(
                 lines += ["", "Debug evidence (verify types before editing context): " + json.dumps(
                     {k: v for k, v in debug.items() if k != "details"}, ensure_ascii=True),
                           json.dumps(details, ensure_ascii=True)[:12000]]
-            if n and enabled(self.cfg(proj), fn["unit"]):
+            if n and enabled(self.cfg(proj), fn["unit"], fn["name"]):
                 lines += ["", f"GTE: {n} coprocessor instructions. Trusted gte_* macros are supplied by the compiler; "
                           "read guide('psx') for the helpers. Raw assembly submissions are rejected."]
         prev = {r["name"]: r for r in self.store.all("SELECT name, kind, size, preview FROM symbols WHERE project_id=?", proj["id"])}

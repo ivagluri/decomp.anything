@@ -28,7 +28,7 @@ def write(net, proj, out, rows):
                         'context_version': context['version'], 'context_sha256': hashlib.sha256(header.encode()).hexdigest(),
                         'source_sha256': source_digest(row['matched_source']), 'rom_offset': row['rom_offset'], 'size': row['size'],
                         'target_sha256': hashlib.sha256(row['target'] or b'').hexdigest(),
-                        'compiler_context_at_export': compiler_settings(cfg, unit), 'verified_by_export': False,
+                        'compiler_context_at_export': compiler_settings(cfg, unit, row['name']), 'verified_by_export': False,
                         'source_linked': False, 'acceptance_context': 'not_attested'})
     (out / 'c' / 'references.json').write_text(json.dumps({'version': 1, 'scope': 'stored byte references',
         'runtime_parity': 'not_tested', 'references': records}, indent=2) + '\n', encoding='utf-8')

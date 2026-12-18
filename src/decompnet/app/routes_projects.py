@@ -63,7 +63,9 @@ def register(ctx: ServerContext) -> None:
         return out
 
     def p_compiler(slug, request, data):
-        if data.get("unit"):
+        if data.get("function"):
+            net.set_function_compiler(slug, str(data["function"]), data.get("toolchain"), data.get("flags"), data.get("aspsx"))
+        elif data.get("unit"):
             net.set_unit_compiler(slug, str(data["unit"]), data.get("toolchain"), data.get("flags"), data.get("aspsx"))
         else:
             net.set_compiler(slug, str(data.get("toolchain", "")), data.get("flags"), data.get("aspsx"))

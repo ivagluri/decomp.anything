@@ -33,7 +33,7 @@ def next_job(net: Network, agent: Agent) -> dict | None:
     if not rows:
         return None
     fn = random.choice(rows[:4])  # spread workers over the closest few
-    cfg = compiler_settings(json.loads(fn["config"]), fn["unit"])
+    cfg = compiler_settings(json.loads(fn["config"]), fn["unit"], fn["name"])
     target = net._target_obj(fn, net._project(fn["slug"]))
     includes, total = {}, 0
     for d in cfg.get("include_dirs", []):

@@ -292,6 +292,7 @@ class ViewsMixin:
                         "libraries": cfg.get("psyq_libraries"),
                         "small_data": cfg.get("small_data"),
                         "units": cfg["compiler"].get("units", {}),
+                        "functions": cfg["compiler"].get("functions", {}),
                         "unit_names": [r["unit"] for r in self.store.all(
                             "SELECT DISTINCT unit FROM functions WHERE project_id=? ORDER BY unit", proj["id"])],
                         "installed": toolchains.installed(tc.id) is not None, "proprietary": tc.proprietary,
@@ -1070,6 +1071,40 @@ class ViewsMixin:
             units.pop(unit, None)
         self._save_compiler(proj, cfg, unit)
 
+    def set_function_compiler(self, slug: str, function: str, toolchain: str | None = None,
+                              flags: list[str] | None = None, aspsx: str | None = None) -> None:
+        """Set one function's own compiler (it wins over its unit's and the project's), or remove its override when
+        no settings are supplied. A function can be moved to another toolchain (mwcc-ps2 among PS2 functions built
+        with Metrowerks code), or just given other flags."""
+        if self.fork_slug(slug):
+            raise NetworkError("a fork builds with the project's own compilers and flags")
+        proj = self._project(slug)
+        if self.is_analysis(proj):
+            raise NetworkError("an analysis project doesn't compile: its agents read the target with REA")
+        if not isinstance(function, str) or not self.store.one(
+                "SELECT 1 FROM functions WHERE project_id=? AND name=?", proj["id"], function):
+            raise NetworkError(f"unknown function {function!r}")
+        if flags is not None and (not isinstance(flags, list) or any(not isinstance(f, str) for f in flags)):
+            raise NetworkError("flags must be a list of strings")
+        if aspsx is not None and not isinstance(aspsx, str):
+            raise NetworkError("aspsx must be a version string")
+        cfg = self.cfg(proj)
+        functions = cfg["compiler"].setdefault("functions", {})
+        profile: dict = dict(functions.get(function, {})) if toolchain is not None or flags is not None or aspsx is not None else {}
+        if toolchain is not None:
+            profile["toolchain"] = toolchains.get(arch_toolchain(toolchain, cfg.get("arch") or "")).id
+        if flags is not None:
+            profile["flags"] = flags
+        if aspsx is not None:
+            profile["aspsx"] = aspsx
+        if profile:
+            functions[function] = profile
+        else:
+            functions.pop(function, None)
+        if not functions:
+            cfg["compiler"].pop("functions", None)
+        self._save_compiler(proj, cfg, function=function)
+
     @staticmethod
     def _check_aspsx(toolchain: str, aspsx: str) -> None:
         from ..psx_compile import validate_version
@@ -1084,8 +1119,9 @@ class ViewsMixin:
             toolchains.require("maspsx")
             toolchains.require("binutils-mips")
 
-    def _save_compiler(self, proj, cfg: dict, unit: str | None = None) -> None:
-        """Store new compiler settings once the functions they apply to still match under them."""
+    def _save_compiler(self, proj, cfg: dict, unit: str | None = None, function: str | None = None) -> None:
+        """Store new compiler settings once the functions they apply to still match under them (all of them, those of
+        one `unit`, or one `function`)."""
         if cfg.get("small_data"):
             from ..rom.small_data import threshold
 
@@ -1095,12 +1131,18 @@ class ViewsMixin:
         for name in [None, *cfg["compiler"].get("units", {})]:
             settings = compiler_settings(cfg, name)
             self._check_aspsx(settings["toolchain"], settings.get("aspsx", ""))
+        for name in cfg["compiler"].get("functions", {}):
+            row = self.store.one("SELECT unit FROM functions WHERE project_id=? AND name=?", proj["id"], name)
+            settings = compiler_settings(cfg, row["unit"] if row else None, name)
+            self._check_aspsx(settings["toolchain"], settings.get("aspsx", ""))
         if cfg.get("compiler_probe"):
             cfg["compiler_probe"]["stale"] = True
         proposed = dict(proj) | {"config": json.dumps(cfg)}
         affected = self.store.all("SELECT * FROM functions WHERE project_id=? AND status='matched'", proj["id"])
         if unit is not None:
             affected = [fn for fn in affected if fn["unit"] == unit]
+        if function is not None:
+            affected = [fn for fn in affected if fn["name"] == function]
         broken = self.regression_test(proposed, None, only=affected,
                                       header_for=lambda fn: self._must_context(proj["id"], fn["unit"])["header"])
         if broken:
@@ -1111,7 +1153,8 @@ class ViewsMixin:
                 raise NetworkError("compiler settings changed while checking matches; retry")
             db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
             db.execute("UPDATE functions SET seed=NULL, best_score=NULL WHERE project_id=? AND status='open' "
-                       "AND (? IS NULL OR unit=?)", (proj["id"], unit, unit))
-            self._event(db, proj["id"], None, "compiler", f"updated compiler settings for {unit or 'project default'}")
+                       "AND (? IS NULL OR unit=?) AND (? IS NULL OR name=?)", (proj["id"], unit, unit, function, function))
+            self._event(db, proj["id"], None, "compiler",
+                        f"updated compiler settings for {function or unit or 'project default'}")
             if cfg.get("platform") == "psx":
                 self._refresh_gp_guidance(db, proj["id"])

@@ -417,7 +417,7 @@ class Twins:
             for r in self.net.store.all("SELECT * FROM functions WHERE project_id=? AND status='asm' "
                                         "AND json_extract(meta,'$.asm_code') LIKE 'uses the GTE%'", proj["id"]):
                 meta = json.loads(r["meta"] or "{}")
-                if meta.get("review") or meta.get("kind") == "library" or not enabled(cfg, r["unit"]):
+                if meta.get("review") or meta.get("kind") == "library" or not enabled(cfg, r["unit"], r["name"]):
                     continue
                 if mips_reason(r["target"] or b"", big, platform, allow_gte=True) is None:
                     meta.pop("asm_code", None)
@@ -443,7 +443,7 @@ class Twins:
                    else mos6502_reason(code, r["vram"] or 0, capped=(r["size"] or 0) >= nes.MAX_FUNCTION)
                    if arch == "mos6502" else z80_reason(code, r["vram"] or 0, capped=(r["size"] or 0) >= sms.MAX_FUNCTION)
                    if arch == "z80" else mips_reason(code, big, platform,
-                                                     allow_gte=platform == "psx" and enabled(cfg, r["unit"])))
+                                                     allow_gte=platform == "psx" and enabled(cfg, r["unit"], r["name"])))
             if why and arch == "sm83" and (n := sm83_routine(code, r["vram"] or 0)):
                 trims.append((r, n))  # the routine at its start is one SDCC could write: the function is that
                 continue

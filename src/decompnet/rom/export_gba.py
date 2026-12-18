@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from ..limits import capped
+from ..project import function_compiler
 from . import match_arm
 from .gba import BASE
 from .symbols import AUTO_NAME
@@ -101,6 +102,8 @@ def _check_c(net, proj, row, thumb: bool, units, f: dict) -> str | None:
             return "its own data isn't laid out like the game's"
         own[section] = base.pop()
     f["own"] = own
+    if (own_compiler := function_compiler(net.cfg(proj), row["unit"], row["name"])) is not None:
+        f["compiler"] = own_compiler  # build.py compiles this function with its own settings
     return None
 
 

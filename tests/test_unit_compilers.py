@@ -125,8 +125,8 @@ def test_export_build_resolves_profiles_for_new_sources(tmp_path, monkeypatch, s
     namespace = build['build_objects'].__globals__
     seen = []
 
-    def config(root, stored, unit=None):
-        flags = compiler_settings(stored, unit)['flags']
+    def config(root, stored, unit=None, function=None):
+        flags = compiler_settings(stored, unit, function)['flags']
         seen.append(flags)
         return SimpleNamespace(cmd=['compiler', '{src}', '-o', '{obj}', *flags])
 

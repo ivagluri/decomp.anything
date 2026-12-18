@@ -31,11 +31,11 @@ def check_overrides(text: str) -> None:
         raise SourceRejected("trusted GTE macros cannot be redefined or undefined")
 
 
-def enabled(cfg: dict, unit: str | None = None) -> bool:
+def enabled(cfg: dict, unit: str | None = None, function: str | None = None) -> bool:
     from . import toolchains
     from .project import compiler_settings
 
-    profile = compiler_settings(cfg, unit)
+    profile = compiler_settings(cfg, unit, function)
     return bool(profile.get("gte", True) and profile.get("toolchain") and
                 toolchains.get(profile["toolchain"]).platform == "PS1")
 

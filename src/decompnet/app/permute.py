@@ -178,7 +178,7 @@ class Permuter:
         cfg = self.net.cfg(proj)
         if cfg.get("platform") != "psx" or not narrow_params.knr_variant(best_src, fn["name"]):
             return []
-        profile = compiler_settings(cfg, fn["unit"])
+        profile = compiler_settings(cfg, fn["unit"], fn["name"])
         if not profile.get("toolchain", "").endswith(("-psx", "-cdk")):
             return []
         ctx = self.net._must_context(proj["id"], fn["unit"])
