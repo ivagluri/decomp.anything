@@ -1,5 +1,10 @@
 /* ------------------------------------------------------------------ home */
 let picked = null;
+/* A game with no C at all (the Commodore 64): its progress is the bytes of routines documented out of those to document. */
+const asmOnlyPct = (p) => {
+  const done = p.documented_bytes || 0, room = done + (p.asm_only?.to_document_bytes || 0);
+  return room ? (100 * done) / room : 0;
+};
 
 async function showHome() {
   show("home");
@@ -10,7 +15,7 @@ async function showHome() {
   const shownProjects = st.projects.filter((p) => !p.parent || !st.projects.some((x) => x.slug === p.parent));
   $("recent").hidden = !shownProjects.length;
   for (const p of shownProjects) {
-    const pct = p.kind === "analysis" ? (p.functions ? (100 * p.matched) / p.functions : 0) : p.bytes ? (100 * p.matched_bytes) / p.bytes : 0;
+    const pct = p.asm_only ? asmOnlyPct(p) : p.kind === "analysis" ? (p.functions ? (100 * p.matched) / p.functions : 0) : p.bytes ? (100 * p.matched_bytes) / p.bytes : 0;
     const a = document.createElement("a");
     a.className = "card";
     a.href = `#/p/${p.slug}`;
@@ -96,7 +101,7 @@ function parseRom(buf) {
 
 /* What the user dropped, from its first bytes (nothing is uploaded until they confirm). */
 const PLATFORM_NAME = { n64: "Nintendo 64", psx: "PlayStation", ps2: "PlayStation 2", playstation: "PlayStation 1 or 2",
-  gc: "GameCube", wii: "Wii", gcwii: "GameCube or Wii", gba: "Game Boy Advance", gb: "Game Boy", gbc: "Game Boy Color", nes: "NES", sms: "Master System", gg: "Game Gear",
+  gc: "GameCube", wii: "Wii", gcwii: "GameCube or Wii", gba: "Game Boy Advance", gb: "Game Boy", gbc: "Game Boy Color", nes: "NES", sms: "Master System", gg: "Game Gear", c64: "Commodore 64",
   nds: "Nintendo DS", windows: "Windows", linux: "Linux" };
 // PC programs are split like games, but they are not ROMs and their words are different.
 const PC_PLATFORMS = new Set(["windows", "linux", "binary"]);
@@ -207,6 +212,18 @@ function identifyHead(head, file) {
     }
     if (ok && used) return { ...base, platform: "gc", order: "program (DOL)", entry };
   }
+  // Commodore 64: magics first, then the extensions a PRG and a D64 have no header for (the same reading rom/c64.py makes).
+  const ext = (file.name.match(/\.([^.]+)$/) || [])[1]?.toLowerCase() || "";
+  const magic = text(0, 32);
+  const c64order = magic.startsWith("C64 tape image file") || magic.startsWith("C64S tape image file") ? "T64"
+    : magic.startsWith("C64-TAPE-RAW") ? "TAP"
+    : magic.startsWith("C64 CARTRIDGE") ? "CRT"
+    : magic.startsWith("GCR-1541") ? "G64"
+    : magic.startsWith("C64File") ? "PRG"
+    : ext === "prg" || ext === "p00" ? "PRG"
+    : ext === "t64" ? "T64" : ext === "tap" ? "TAP" : ext === "crt" ? "CRT" : ext === "g64" ? "G64"
+    : ext === "d64" ? "D64" : null;
+  if (c64order) return { ...base, platform: "c64", order: c64order, code: "", title: stem };
   const named = identifySega(head, file, stem, true);  // no header: the file's name decides
   if (named) return { ...base, ...named };
   return null;
@@ -333,6 +350,10 @@ function setupCompilers(info) {
   else if (p === "psx") fillCompilers(select, "gcc-2.7.2-psx", "PS1");
   else if (p === "ps2") fillCompilers(select, "ee-gcc-2.96", "PS2");
   else if (p === "gba") fillCompilers(select, "agbcc", "GBA");
+  else if (p === "c64") {
+    $("compilerRow").hidden = true; note.hidden = false;
+    note.textContent = "Commodore 64 programs are documented as 6510 assembly. decomp.anything assembles that with py65, which is installed with the app. There is no C match: BASIC is detokenised, an unpacker is followed when the 6510 port model can run it, and each reached routine is labelled from the memory map.";
+  }
   else if (p === "playstation") {
     $("compilerRow").hidden = true; note.hidden = false;
     note.textContent = "The compiler is picked from the disc: PSY-Q-era GCC for PlayStation, EE-GCC for PlayStation 2. You can change it later.";

@@ -195,7 +195,7 @@ async function loadNav() {
   renderNav();
 }
 function navProject(p, child = false, level = 0) {
-  const pct = p.kind === "analysis" ? (p.functions ? (100 * p.matched) / p.functions : 0) : p.bytes ? (100 * p.matched_bytes) / p.bytes : 0;
+  const pct = p.asm_only ? asmOnlyPct(p) : p.kind === "analysis" ? (p.functions ? (100 * p.matched) / p.functions : 0) : p.bytes ? (100 * p.matched_bytes) / p.bytes : 0;
   const short = child ? `↳ ${p.entry || ""}` : PLAT_SHORT[p.platform] || (p.platform_name || "").replace("Nintendo ", "") || "?";
   const cls = child ? ` child${level > 1 ? ` d${Math.min(level, 3)}` : ""}` : "";
   const state = p.working ? `<span class="dot on" title="${p.working} agent${p.working === 1 ? "" : "s"} working"></span>`

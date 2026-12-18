@@ -170,7 +170,7 @@ class Manager:
         if track == "asm":
             proj = self.net.project_row(slug)
             if (proj["arch"] or "") not in ASM_ARCHS or self.net.is_analysis(proj) or slug in self.net.links:
-                raise ValueError("The assembly track is for Game Boy and NES projects on this computer.")
+                raise ValueError("The assembly track is for Game Boy, Master System, NES and Commodore 64 projects on this computer.")
             for k in ("focus", "claim_order", "max_insns"):  # C-track choices: they don't apply to routines
                 options.pop(k, None)
             options["track"] = "asm"

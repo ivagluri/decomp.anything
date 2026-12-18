@@ -54,6 +54,7 @@ class Toolchain:
     git: str = ""
     commit: str = ""
     binary_name: str = ""  # main executable of a tool, without .exe
+    binaries: dict = field(default_factory=dict)  # platform -> executables an install must have (else it failed)
     npm: str = ""  # a package@version installed with npm (rea-agents)
     pip: str = ""  # a package==version installed into its own uv venv (pwntools wants its own interpreter)
     # {"script": name, "jar": file}: a wrapper we write, because some tools ship only as a JAR while the engine
@@ -430,6 +431,9 @@ def install(tid: str, *, accept_license: bool = False, force: bool = False, log=
                         if f.is_file():
                             os.chmod(f, 0o755)
             pinned.append({"url": part["url"], "sha256": digest})
+        missing = [binary for binary in tc.binaries.get(current_platform(), []) if not (dest / binary).is_file()]
+        if missing:
+            raise ToolchainError(f"{tc.name} install is missing its executable(s): {', '.join(missing)}")
         if tc.launcher:
             _write_launcher(tc, dest, log)
         if linux and "runtime-i386" in tc.requires:  # WSL systems rarely have a 32-bit loader: bring ours
@@ -548,7 +552,7 @@ def binary(tid: str) -> Path:
             base = selected
     name = tc.binary_name or tid
     npm_bin = base / "node_modules" / ".bin"
-    for candidate in (base / f"{name}.exe", base / name, base / "bin" / name,
+    for candidate in (base / f"{name}.exe", base / name, base / "bin" / f"{name}.exe", base / "bin" / name,
                       npm_bin / f"{name}.cmd", npm_bin / f"{name}.exe", npm_bin / name):
         if candidate.exists():
             return candidate

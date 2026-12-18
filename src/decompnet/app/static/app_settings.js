@@ -5,7 +5,7 @@ async function renderProjectSettings() {
   if (!ov) return;
   const fork = ov.kind === "fork";
   const analysis = ov.kind === "analysis";
-  $("compilerPanel").hidden = fork || analysis;
+  $("compilerPanel").hidden = fork || analysis || ov.platform === "c64";  // (no C: py65 assembles it)
   // Master System / Game Gear: the cartridge mapping, declared before any source is accepted
   const smsProfile = $("smsProfilePanel"), profileSlug = S.slug;
   smsProfile.hidden = !ov.sms_profile || fork || analysis || ov.room?.role === "guest";

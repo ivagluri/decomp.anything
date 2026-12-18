@@ -244,7 +244,11 @@ class RoomOpsMixin:
         self._rom_only(project, "edit_context")
         link = self._link(project)
         if link is None:
-            return super().edit_context(agent, project, old, new, message, function)
+            text = super().edit_context(agent, project, old, new, message, function)
+            proj = self._project(project)
+            if self.cfg(proj).get("platform") == "c64" and "header is now v" in text:  # `#define wName $7322` names it
+                text += self._c64_header_names(proj)
+            return text
         text = link.call("/collab/context", agent, old=old, new=new, message=message, function=function)
         if text.startswith("✅"):
             link.sync()

@@ -177,7 +177,7 @@ function renderLauncher(box, compact = false) {
   const old = box.dataset.slug === S.slug ? box.querySelector("[data-selection]") : null;
   const order = old?.querySelector("select").value || "", limit = old?.querySelector("input").value || "";
   box.dataset.slug = S.slug;
-  const asmOk = ["gb", "gbc", "nes", "sms", "gg"].includes(S.ov?.platform) && S.ov?.kind !== "analysis" && S.ov?.room?.role !== "guest" && !S.ov?.room?.member;
+  const asmOk = ["gb", "gbc", "nes", "sms", "gg", "c64"].includes(S.ov?.platform) && S.ov?.kind !== "analysis" && S.ov?.room?.role !== "guest" && !S.ov?.room?.member;
   const asmTrack = asmOk && LZ.track === "asm";
   const trackField = asmOk ? `<label class="field"><span>Work on</span><select data-f="track"><option value="">Matching C</option><option value="asm" ${asmTrack ? "selected" : ""}>Document assembly: hand-written routines</option></select></label>` : "";
   const selection = matching && !asmTrack ? `<details data-selection ${old?.open ? "open" : ""}>

@@ -1127,3 +1127,17 @@ url = "https://github.com/vhelin/wla-dx/releases/download/v10.7/wla_dx_v10.7_Win
 sha256 = "82922a530ae989bd5f8057fa4cfef3d0022d7353b5aeb7858b9320eae9b56ebd"
 subdir = "wla_dx_v10.7_Win64"
 platforms = ["windows-x86_64"]
+
+[vice]
+name = "VICE"
+kind = "tool"
+license = "GPL-2.0"
+source = "VICE-Team VICE 3.10 (GTK3 build)"
+description = "Commodore 64 emulator. decomp.wtf loads a tape in it (any loader, turbo ones too) and takes the RAM once the tape stops. Linux and Mac: install VICE from your package manager (apt install vice, brew install vice); decomp.wtf finds it on PATH."
+binary_name = "x64sc"
+binaries = { windows-x86_64 = ["bin/x64sc.exe"] }
+[[vice.parts]]
+url = "https://github.com/VICE-Team/svn-mirror/releases/download/3.10.0/GTK3VICE-3.10-win64.zip"
+sha256 = "beb3791d90e98f7e012c0028f26fbaa6545c8fce676f852a67f8ad893dee9d08"
+subdir = "GTK3VICE-3.10-win64"
+platforms = ["windows-x86_64"]

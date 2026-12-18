@@ -213,7 +213,7 @@ async function refreshFn(first) {
     $("fnAsm").innerHTML = highlightAsm(d.asm);
     const lang = S.ov.kind === "analysis" ? "" : (S.ov.source_language || "C");
     const kinds = { matched: lang ? `Matching ${lang}` : "Matching source", documented: "Documented assembly", asm_draft: "Draft that rebuilds it: name it, comment it, then Check assembly", reconstructed: `Reconstructed ${lang || "code"} (unverified)`, best: "Best attempt so far", latest: S.ov.kind === "fork" ? "In the source now" : "Latest attempt", draft: "Machine draft (m2c)" };
-    $("fnSrcKind").textContent = kinds[d.source_kind] || (d.track ? `Not documented yet: write it in ${S.ov.platform === "nes" ? "ca65" : ["sms", "gg"].includes(S.ov.platform) ? "WLA-DX" : "RGBDS"} assembly` : lang ? `No ${lang} yet` : "No source yet");
+    $("fnSrcKind").textContent = kinds[d.source_kind] || (d.track ? `Not documented yet: write it in ${S.ov.platform === "nes" ? "ca65" : S.ov.platform === "c64" ? "py65" : ["sms", "gg"].includes(S.ov.platform) ? "WLA-DX" : "RGBDS"} assembly` : lang ? `No ${lang} yet` : "No source yet");
     if (!S.editDirty || first) setEditor(d.source || "", d);
     $("copySrc").onclick = () => copyText($("fnEdit").value);
     renderFnChart(d);

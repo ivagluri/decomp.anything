@@ -8,12 +8,13 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import chd, elfexe, gb, gba, n64, nes, overlays, pe, ps2, psx, sms
+from . import c64, chd, elfexe, gb, gba, n64, nes, overlays, pe, ps2, psx, sms
 from .n64 import RomError
 
 PLATFORMS = {"n64": "Nintendo 64", "psx": "PlayStation", "ps2": "PlayStation 2", "gba": "Game Boy Advance",
              "gb": "Game Boy", "gbc": "Game Boy Color", "nes": "Nintendo Entertainment System",
-             "sms": "Sega Master System", "gg": "Sega Game Gear", "windows": "Windows", "linux": "Linux"}
+             "sms": "Sega Master System", "gg": "Sega Game Gear", "c64": "Commodore 64", "windows": "Windows",
+             "linux": "Linux"}
 SMALL = 64 * 1024 * 1024  # ROMs and programs are read whole; disc images are read from disk
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -85,13 +86,13 @@ def _program(data: bytes, name: str = "") -> Picked | None:
     return None
 
 
-def identify(src: bytes | Path, name: str = "") -> Picked:
+def identify(src: bytes | Path, name: str = "", log=None) -> Picked:
     """What the user picked: a ROM or program (bytes or a file), or a disc image (read from the file in place)."""
     if isinstance(src, (str, Path)):
         path = Path(src)
         name = name or path.name
         if path.stat().st_size <= SMALL:
-            return identify(path.read_bytes(), name)
+            return identify(path.read_bytes(), name, log=log)
         with open(path, "rb") as f:
             head = f.read(0x1000)
         if pe.is_pe(head) or elfexe.is_x86_elf(head):  # PC programs are often larger than the in-memory ROM limit
@@ -109,13 +110,17 @@ def identify(src: bytes | Path, name: str = "") -> Picked:
     picked = _program(src, name)
     if picked is not None:
         return picked
+    found = c64.identify(src, name, log=log)  # a Commodore 64 program, tape, disk, cartridge or snapshot
+    if found is not None:
+        image, info = found
+        return Picked("c64", image, "memory.c64", info, False)
     if psx.is_disc(src):
         return _from_disc(src, name)
     if src[:4] == b"\x7fELF":
         raise RomError("this ELF program isn't for x86/x86-64 Linux or a console decomp.wtf can split from scratch yet")
     raise RomError("this isn't a ROM, disc or game program this app can read: pick an N64 ROM (.z64, .n64, .v64), "
                    "a Game Boy or Game Boy Color ROM (.gb, .gbc), an NES ROM (.nes), a Master System or Game Gear ROM "
-                   "(.sms, .gg), "
+                   "(.sms, .gg), a Commodore 64 program (.prg, .t64, .d64, .tap, .crt, .g64) or VICE snapshot (.vsf), "
                    "a PlayStation 1 or 2 disc image (.bin, .iso, .chd) or its program file (e.g. SLUS_200.00)")
 
 

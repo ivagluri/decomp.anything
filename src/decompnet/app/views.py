@@ -271,7 +271,26 @@ class ViewsMixin:
             label = rom.get("build_label") or buildinfo.label_from_guess(guess, language)
             detected = {"language": language, "compiler": guess, "version": rom.get("compiler_version") or "",
                         "label": label, "matchable": rom.get("matchable", True)}
-        tc = toolchains.get(cfg["compiler"]["toolchain"])
+        c64 = cfg.get("platform") == "c64"
+        if c64:  # no C and no toolchain to install: routines are documented in py65 assembly (rom/c64_asm.py)
+            from ..rom import c64_asm
+
+            unit_names = [r["unit"] for r in self.store.all(
+                "SELECT DISTINCT unit FROM functions WHERE project_id=? ORDER BY unit", proj["id"])]
+            compiler = {"toolchain": "py65", "name": "py65 (6510 assembly)", "flags": list(cfg["compiler"].get("flags") or []),
+                        "installed": c64_asm.available(), "proprietary": False, "supported": True, "system": False,
+                        "wsl": False, "container": False, "command": "", "download": "", "why": None,
+                        "unit_names": unit_names}
+            language, ext = "6510 assembly", ".asm"
+        else:
+            tc = toolchains.get(cfg["compiler"]["toolchain"])
+            compiler = {"toolchain": tc.id, "name": SHORT_NAMES.get(tc.id, tc.name), "flags": cfg["compiler"]["flags"],
+                        "installed": toolchains.installed(tc.id) is not None, "proprietary": tc.proprietary,
+                        "supported": tc.supported, "system": tc.system, "wsl": tc.via_wsl, "container": tc.via_container,
+                        "command": tc.cmd[0] if tc.cmd else "",
+                        "download": tc.download if toolchains.current_platform().startswith("windows") else "",
+                        "why": None if tc.supported else toolchains.unsupported_cpu()}
+            language, ext = source_language(tc.id), source_ext(tc.id)
         return {
             "slug": proj["slug"], "title": proj["name"], "description": proj["description"],
             "platform": cfg.get("platform", "n64"), "platform_name": detect.PLATFORMS.get(cfg.get("platform", "n64"), ""),
@@ -279,17 +298,14 @@ class ViewsMixin:
             "rom": {k: rom.get(k) for k in ("title", "game_code", "region", "size", "sha1", "byte_order", "compiler_guess")},
             "detected": (detected or {}) | ({"suggested_flags": rom.get("suggested_flags") or [],
                                             "flag_evidence": rom.get("flag_evidence") or []} if detected else {}),
-            "compiler": {"toolchain": tc.id, "name": SHORT_NAMES.get(tc.id, tc.name), "flags": cfg["compiler"]["flags"],
-                         "installed": toolchains.installed(tc.id) is not None, "proprietary": tc.proprietary,
-                         "supported": tc.supported, "system": tc.system, "wsl": tc.via_wsl, "container": tc.via_container,
-                         "command": tc.cmd[0] if tc.cmd else "",
-                         "download": tc.download if toolchains.current_platform().startswith("windows") else "",
-                         "why": None if tc.supported else toolchains.unsupported_cpu()},
-            "source_language": source_language(tc.id), "source_ext": source_ext(tc.id),
+            "compiler": compiler,
+            "source_language": language, "source_ext": ext,
             "functions": agg["total"] or 0, "matched": agg["matched"] or 0, "bytes": agg["bytes"] or 0,
             "matched_bytes": agg["matched_bytes"] or 0, "attempts": agg["attempts"] or 0, "library": lib,
             "unmatchable": retired,
             "documented": doc["n"], "documented_bytes": doc["b"], "mapped": self.mapped(proj),
+            # a game with no C at all (the C64): its progress is routines documented out of those to document
+            "asm_only": self._asm_only(proj, cfg), **({"built_with": None} if c64 else {}),
             "sms_profile": sms_profile.describe(cfg),  # Master System / Game Gear: the declared cartridge mapping
             "traced": agg["traced"] or 0, "hits": agg["hits"] or 0,
             "data": self.store.one("SELECT COUNT(*) AS n FROM symbols WHERE project_id=? AND kind!='func'",
@@ -467,7 +483,9 @@ class ViewsMixin:
         out = []
         for r in rows:
             meta = json.loads(r["meta"] or "{}")
+            claimed = bool(r["agent"] or key(r) in remote)
             status = "library" if r["status"] == "library" else (
+                "working" if claimed and r["status"] == "asm" and proj["arch"] == "6510" else  # (the map pulses it)
                 r["status"] if r["status"] in ("matched", "asm", "unmatchable", "documented") else
                 "working" if (r["agent"] or key(r) in remote) else "open")
             out.append({"name": r["name"], "vram": r["vram"], "size": r["size"], "insns": r["n_insns"],
@@ -647,10 +665,16 @@ class ViewsMixin:
         board = [{"agent": r["agent"], "compiles": r["compiles"], "matched": matched.pop(r["agent"], 0), "last": r["last"]}
                  for r in rows]
         board += [{"agent": a, "compiles": 0, "matched": n, "last": None} for a, n in matched.items()]
-        board.sort(key=lambda r: (-r["matched"], -r["compiles"]))
+        documented = {r["agent"]: r["n"] for r in self.store.all(
+            "SELECT a.name AS agent, COUNT(*) AS n FROM functions f JOIN agents a ON a.id=f.matched_agent_id "
+            "WHERE f.project_id=? AND f.status='documented' GROUP BY a.id", pid)}
+        for row in board:
+            row["documented"] = documented.pop(row["agent"], 0)
+        board += [{"agent": a, "compiles": 0, "matched": 0, "documented": n, "last": None} for a, n in documented.items()]
+        board.sort(key=lambda r: (-(r["matched"] + r.get("documented", 0)), -r["compiles"]))
         per_hour = [0] * 24
-        for r in self.store.all("SELECT matched_at FROM functions WHERE project_id=? AND status='matched' AND matched_at > ?",
-                                pid, now - 86400):
+        for r in self.store.all("SELECT matched_at FROM functions WHERE project_id=? AND status IN ('matched', 'documented') "
+                                "AND matched_at > ?", pid, now - 86400):  # (documented routines count too)
             per_hour[23 - min(23, max(0, int((now - r["matched_at"]) // 3600)))] += 1  # (one matched since `now`: this hour)
         compiles = self.store.one("SELECT COUNT(*) AS n FROM attempts t JOIN functions f ON f.id=t.function_id "
                                   "WHERE f.project_id=? AND t.created_at > ?", pid, now - 3600)["n"]

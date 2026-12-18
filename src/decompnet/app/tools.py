@@ -43,7 +43,9 @@ GUIDES = {
     "gb": "Game Boy and Game Boy Color: SM83, banked cartridges, GBDK-2020/SDCC matching",
     "nes": "NES: the 6502, iNES mappers and banks, SDCC 6502 matching",
     "sms": "Master System / Game Gear: the Z80, cartridge mappers and banks, SDCC Z80 matching",
-    "asm": "the assembly track (Game Boy, NES): documenting a hand-written routine in RGBDS or ca65 assembly, the six checks",
+    "c64": "Commodore 64: PRG, T64, D64, TAP, CRT and G64, BASIC, unpackers, the 6510 and the memory map",
+    "asm": "the assembly track (Game Boy, NES, Master System, Commodore 64): documenting a hand-written routine in RGBDS, "
+           "ca65, WLA-DX or py65 assembly, the six checks",
     "x86": "x86 and x86-64 (PC, Xbox, Linux): calling conventions, SEH, matching MSVC, GCC and Clang output",
     "aarch64": "AArch64 and Clang (Switch): registers, matching Clang output",
     "similarity": "finding similar functions and reusing matched code",
@@ -57,6 +59,7 @@ PLATFORM_GUIDES = {
     "n64": ["mips"], "ps": ["mips", "psx"], "ps2": ["mips", "ps2"], "psp": ["mips"],
     "gc": ["ppc", "mwcc", "cpp"], "wii": ["ppc", "mwcc", "cpp"], "nds": ["arm", "mwcc"], "3ds": ["arm", "cpp"],
     "gba": ["arm", "agbcc"], "gb": ["gb", "asm"], "gbc": ["gb", "asm"], "nes": ["nes", "asm"], "sms": ["sms", "asm"], "gg": ["sms", "asm"],
+    "c64": ["c64", "asm"],
     "switch": ["aarch64", "cpp"], "win32": ["x86", "cpp"], "xbox": ["x86", "cpp"],
     "xbox360": ["ppc", "cpp"], "windows": ["x86", "cpp"], "linux": ["x86", "cpp"],
 }
@@ -64,16 +67,19 @@ PLATFORM_GUIDES = {
 #: what ASM_PROMPT says differs by console: the assembler, and how names and hardware are written in it
 ASM_WORDS = {
     "gb": {"console": "Game Boy", "assembler": "RGBDS", "define": "DEF wName EQU $C0A2",
-           "hardware": "hardware.inc's names"},
+           "hardware": "hardware.inc's names", "not_routine": "say so in its notes when you release it"},
     "nes": {"console": "NES", "assembler": "ca65", "define": "wName = $0300",
-            "hardware": "the nesdev register names (guide asm)"},
+            "hardware": "the nesdev register names (guide asm)", "not_routine": "say so in its notes when you release it"},
     "sms": {"console": "Master System / Game Gear", "assembler": "WLA-DX", "define": ".DEFINE wName $C0A2",
-            "hardware": "the port and mapper names in guide asm"},
+            "hardware": "the port and mapper names in guide asm", "not_routine": "say so in its notes when you release it"},
+    "c64": {"console": "Commodore 64", "assembler": "py65", "define": "wName = $033C",
+            "hardware": "the C64 names (sta VIC_BORDERCOLOR, jsr CHROUT: guide c64)",
+            "not_routine": "delete_function it (with what the bytes are); code no routine covers: create_function"},
 }
 
 
 def asm_words(platform: str) -> dict:
-    return dict(ASM_WORDS["nes" if platform == "nes" else "sms" if platform in ("sms", "gg") else "gb"])
+    return dict(ASM_WORDS["c64" if platform == "c64" else "nes" if platform == "nes" else "sms" if platform in ("sms", "gg") else "gb"])
 
 
 ASM_PROMPT = """\
@@ -94,7 +100,7 @@ routines, then stop:
 3. Accepted, it's documented under its label's name. Before moving on, rename_symbol what you worked out about the
    names it uses, and add_note (no function) for what every agent here should know about this game.
 4. When you're stuck on a routine, release_function with precise notes (what's left, what you suspect) and claim the
-   next. One that turns out not to be a routine (data, padding): say so in its notes when you release it.
+   next. One that turns out not to be a routine (data, padding): {not_routine}.
 
 Be brief in your messages: work, don't narrate.
 """
@@ -158,7 +164,8 @@ Use only the decomp tools. Repeat for up to {count} claims (a batch is one), the
 5. compile_and_diff says when to move on (no better after 4 compiles in a row; up to 10 for big functions):
    then release_function with precise notes (what you tried, what is left) and claim the next one.
 
-Write plausible original code, pure {language} (no inline asm).{language_note}
+Write plausible original code, pure {language}: no inline asm, and no assembly through context.h macros either
+(those are for the GTE and register pins only).{language_note}
 Be brief in your messages: work, don't narrate.
 """
 
@@ -250,6 +257,11 @@ def _project_info(net: RomNetwork, slug: str) -> str:
                 f"target: {target.get('path')}\n"
                 f"progress: {ov['matched']}/{ov['functions']} work items analyzed, {ov.get('findings', 0)} findings\n"
                 f"Next: claim_function(). Guides: guide(\"analysis\").")
+    if ov.get("platform") == "c64":  # no C to match: the figures below would all read zero
+        return (f"{ov['title']} ({ov['rom']['title'] or 'Commodore 64'})\nassembler: py65 (6510)\n"
+                f"progress: {ov['documented']}/{ov['functions']} routines documented\n"
+                "Commodore 64: these routines are hand-written 6510. claim_function(track=\"asm\") documents one "
+                "(guide c64). There is no C to match.")
     pct = 100 * ov["matched_bytes"] / (ov["bytes"] or 1)
     source = (ov.get("source_language") or "C") + (f" ({ov['source_ext']})" if ov.get("source_ext") else "")
     return (f"{ov['title']} ({ov['rom']['game_code']}, {ov['rom']['region']})\n"
@@ -367,6 +379,10 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "split_function": lambda net, agent, slug, function, at, new_name="":
         net.split_function(agent, slug, function, at, new_name),
     "merge_function": lambda net, agent, slug, function, into="": net.merge_function(agent, slug, function, into),
+    "create_function": lambda net, agent, slug, at, reason="", new_name="", notes="":
+        net.create_function(agent, slug, at, reason or notes, new_name),
+    "delete_function": lambda net, agent, slug, function, reason="", notes="":
+        net.delete_function(agent, slug, function, reason or notes),
     "retire_function": lambda net, agent, slug, function, reason: net.retire_function(agent, slug, function, reason),
     "inspect_binary": lambda net, agent, slug, function, what="": net.inspect_binary(slug, function, what),
     "search_binary": lambda net, agent, slug, query: net.search_binary(slug, query),
@@ -397,8 +413,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "list_hot": lambda net, agent, slug, limit=40: _hot_text(net.hot_functions(slug, limit)),
 }
 
-ROM_ONLY = {"get_context", "edit_context", "rename_symbol", "split_function", "merge_function", "retire_function",
-            "import_debug_info", "export_debug_info", "compare_version", "write_source", "rea_tool",
+ROM_ONLY = {"get_context", "edit_context", "rename_symbol", "split_function", "merge_function", "create_function",
+            "delete_function", "retire_function", "import_debug_info", "export_debug_info", "compare_version", "write_source", "rea_tool",
             "inspect_binary", "search_binary", "type_hint", "adopt_rea_names", "why_mismatch"}
 FORK_ONLY = {"edit_file", "file_status", "split_file"}
 ANALYSIS_ONLY = {"complete_function", "read_artifact_entry"}
@@ -600,7 +616,7 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]])
                 instructions; ROM projects' default), closest (nearly matched already), hardest, random
             count: up to 6: small functions come as a batch (neighbours in one file) to write together and
                 judge in one compile_and_diff; a big one comes alone
-            track: asm (Game Boy): a hand-written routine to document in assembly instead of matching in C
+            track: asm (Game Boy, Master System, NES, Commodore 64): a hand-written routine to document in assembly instead of matching in C
                 (guide "asm"); c or empty: the C track
         """
         return await run(ctx, "claim_function", function=function, strategy=strategy, count=count, track=track)
@@ -700,10 +716,23 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]])
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def merge_function(ctx: Context, function: str, into: str = "") -> str:
-        """Put a piece of a function back where it belongs (PC programs). A 32-bit function can be split
+        """Put a piece of a function back where it belongs (PC programs; on the C64 it joins a routine the split cut
+        in two with its neighbour, and `into` isn't needed). A 32-bit function can be split
         into fragments by an old import: if `function` has no prologue or ret and `into` is the function it
         is a slice of, merge it, then decompile `into` whole. Don't merge matched functions."""
         return await run(ctx, "merge_function", function=function, into=into)
+
+    @mcp.tool(meta=ALWAYS_LOAD)
+    async def create_function(ctx: Context, at: str, reason: str, new_name: str = "") -> str:
+        """C64: add a routine the function finder missed (e.g. one reached only through a jump table). `at` is its
+        first instruction's address ($1A00); it runs to its first rts/rti/jmp or the next routine. Say how it's reached."""
+        return await run(ctx, "create_function", at=at, reason=reason, new_name=new_name)
+
+    @mcp.tool(meta=ALWAYS_LOAD)
+    async def delete_function(ctx: Context, function: str, reason: str) -> str:
+        """C64: remove a routine that isn't code (text, a table, sprite data); its bytes are kept as data, with your
+        reason. Say what the bytes are. create_function brings it back if it was code after all."""
+        return await run(ctx, "delete_function", function=function, reason=reason)
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def retire_function(ctx: Context, function: str, reason: str) -> str:

@@ -387,7 +387,7 @@ function renderHeader(ov) {
   $("phCopy").hidden = !path;
   $("phFolderLabel").textContent = S.st.runtime === "docker" ? "Folder details" :
     S.st.host_os === "macos" ? "Open in Finder" : S.st.host_os === "windows" ? "Open in Explorer" : "Open folder";
-  const pct = analysis ? (ov.functions ? (100 * ov.matched) / ov.functions : 0) : ov.bytes ? (100 * ov.matched_bytes) / ov.bytes : 0;
+  const pct = ov.asm_only ? asmOnlyPct(ov) : analysis ? (ov.functions ? (100 * ov.matched) / ov.functions : 0) : ov.bytes ? (100 * ov.matched_bytes) / ov.bytes : 0;
   $("phPct").textContent = pctNum(pct);
   if ($("phPct").nextSibling) $("phPct").nextSibling.textContent = analysis ? "% analyzed" : "% of code";
   $("phBar").style.width = pct + "%";
@@ -458,7 +458,7 @@ function linkedText(ov) {
 function renderStats(ov) {
   renderHeader(ov);
   const analysis = ov.kind === "analysis";
-  const pct = analysis ? (ov.functions ? (100 * ov.matched) / ov.functions : 0) : ov.bytes ? (100 * ov.matched_bytes) / ov.bytes : 0;
+  const pct = ov.asm_only ? asmOnlyPct(ov) : analysis ? (ov.functions ? (100 * ov.matched) / ov.functions : 0) : ov.bytes ? (100 * ov.matched_bytes) / ov.bytes : 0;
   $("pct").textContent = pctNum(pct);
   $("pctSub").textContent = analysis
     ? `${ov.matched.toLocaleString()} of ${ov.functions.toLocaleString()} work items analyzed · ${plural(ov.findings || 0, "finding")}`

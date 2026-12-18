@@ -56,9 +56,34 @@ Compared in a separate bare review clone, with upstream 575b4a30, shared tip 532
 
 **Real game (18 December 2026).** A user-owned 128 KiB MBC1 cartridge from 1991 imported in 5 s on Apple Silicon. mgbdis found 1,440 functions and its reassembly was byte-identical. The split marked 972 data regions (72 KiB). Set-aside took 835 functions (22.6 KiB). Their reasons fit hand-written assembly: 493 run into the next function, about 150 `jr` out of themselves, about 90 read `hl`/`h`/`l` first, and 30 pop their return address. No function was trimmed. Six of the 605 open functions matched in C on the first attempt: three `jp` thunks, a serial-port start, a wait loop on an HRAM flag, and an `sdcccall(1)` save/call/return through HRAM. The export with those six rebuilt the ROM with an identical SHA-1, also through the tree's own `build.py`. The game and its workspace stayed out of the repository.
 
-### Next task
+### NES, CI and Master System (f821b5c and later)
 
-Check the page in a browser on the real game: the track filters, a routine's draft, Try with assembly, and Looks right / Send back. Then NES (a user-owned `paper.nes` is in the checkout root, untracked): `mos6502`, `nes*`, `export_nes*`, the cc65 pin and `toolchains._build` for source-built tools, reusing `BankedMixin`.
+**NES (`f821b5c`).** `mos6502`, `nes`, `nes_asm`, `nes_hw`, `export_nes` and `export_nes_build`, the cc65 pin built from source through `toolchains._build`, and the 6502 set-aside rules. `BankedMixin` now serves both lanes (`lane()`, `segments()`, re-import repair) and the assembly track judges ca65. On a user-owned game the track was dominated by "runs on into the next function" pieces, so whole routines are now handed out first, and `brk` padding counts as data.
+
+**CI (`c6d8ed5`).** The macOS job installs GBDK-2020, RGBDS, mgbdis and cc65 and runs the Game Boy and NES tests; the Linux fixture job caches the same tools. An autouse fixture stops tests from installing tools themselves.
+
+**Master System / Game Gear (`5d76a51`).** From SynapticDreams c5d3dd39: the Z80 decoder and set-aside rules, the SMS/GG splitter and its static analysis (mappers, bus state, stack, registers, traces), the WLA-DX judge and export, and the cartridge-profile gate. Source is accepted only after a supported mapping is declared in Settings (`/api/sms/profile`). WLA-DX builds from its pinned source in CI. 606 SMS tests pass here. Not ported: resplit retention and history, symbol-file import, research annotations, split corrections, the evidence and progress views, and the `fingerprint` toolchain identification (two tests are strict xfails). The ZEXALL test clones its source only with `DECOMP_FETCH_FIXTURES=1`. The MAME software-list extract (`smsdb/softlist.json`) holds CC0 hashes and board features, no titles.
+
+**Commodore 64 (next commit).** From talentoscope 529be387: `c64`, `c64_asm`, `c64_basic`, `c64_find`, `c64_hw`, `c64_rommap` (sk6502's ROM labels, ISC, in `licenses/`) and `c64_vice`, plus `py65` as a dependency. `app/c64lane.py` (`C64Mixin`) holds the import of programs, tapes, disks, cartridges and VICE snapshots, `$`-addressed reads and renames, the agent tools `create_function` and `delete_function`, cutting and joining routines, and callees-first ordering on the assembly track, which py65 judges. VICE is pinned for Windows only and is found on PATH elsewhere; it isn't installed here, so the tape-loading test skips. 46 C64 tests pass. Four are strict xfails for talentoscope features not ported (`flag_for_review`, `reset_project_progress`, `Manager._asm_repeat`, the console-specific helper tool list), and five assertions were narrowed to what this branch does. Claiming on a C64 project still needs `track="asm"`.
+
+**Also in that commit.** The work prompt now forbids assembly through context.h macros (gamino), and a workspace opened from another place re-points projects whose stored folder is gone (valenvivaldi 881594df).
+
+**Toolchain list (`db2d2dc`).** Each tool says what this computer can do with it (installed, no build, via WSL, via Docker) instead of one machine-wide warning.
+
+### Leads, case by case (18 December 2026)
+
+| Lead | Decision |
+| --- | --- |
+| alexander-james-gamino 93b89118 | Ported (`adc82d2`): header macros that paste in assembly are refused. Their model tiers, weighted claim queue and permuter handoffs are a scheduling design of their own, not ported. |
+| bpstuder fcbc2fa1 | Ported (`adc82d2`): luvdis survives a partial `bl`; its patches must apply exactly once. Their Docker data-volume change is deployment-specific, not ported. |
+| GuilhermeFaga unity-il2cpp | Two general fixes ported (`adc82d2`): an empty function is never an objdiff match, failed builds keep their errors, and the bridge re-mints its identity after "invalid API token". The IL2CPP platform (Windows x64 Unity through Ghidra, 2.5k lines) is not ported: no Mac target and no test asset here. |
+| OMGitsMatt45 9095ba9f, db51687e | WSL path and explorer fixes ported (`adc82d2`). Their installer script changes target a website this repository doesn't carry. |
+| SatyaSujitPasupuleti xbox360-import | Not ported: an experimental XEX import around Microsoft's proprietary XDK compiler. |
+| ianderse 7c50de8f (maspsx) | Superseded by the shared tip's per-profile ASPSX selection (#67, being ported with the PS1 work). Its worker-process responsiveness change is an architecture change of its own, not ported. |
+| mmatviyiv macho.py | Not ported: REA already reads Mach-O targets, and the app itself runs natively on the Mac. |
+| Nexhas28 Swift app | Not ported: an optional separate client; its branch removed Linux, Windows and PS2. |
+| LeonardoLimaMH f3afca86 | The repository is no longer available. |
+| talentoscope helper timeouts (529be387) | Not ported: they extend talentoscope's per-routine time budget for API helpers (05779db, 99a4e94), which this branch doesn't have. Port that helper loop as one piece of work if wanted. |
 
 ## Integration branch
 

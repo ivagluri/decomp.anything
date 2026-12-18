@@ -123,10 +123,13 @@ class RomEditMixin:
         self._rom_only(project, "read_data")
         syms = self.symbols(proj["id"])
         m = ADDRESS.match(what.strip())
-        addr = int(m.group(1), 16) if m else syms.resolve(what.strip())
+        c64 = self._c64_read_address(proj, syms, what) if proj["arch"] == "6510" else None  # $0801, 0x0801, 0801
+        addr = c64 if c64 is not None else int(m.group(1), 16) if m else syms.resolve(what.strip())
         if addr is None:
             raise NetworkError(f"`{what}` is not an address or a known symbol")
         length = max(4, min(int(length), 512))
+        if proj["arch"] == "6510":
+            return self._c64_read(proj, syms, addr, length)
         data = self.reader(proj)(addr, length)
         head = f"{syms.label(addr)} at 0x{addr:08X}"
         if data is None:
@@ -167,6 +170,8 @@ class RomEditMixin:
                                "executable (.pdata or .eh_frame, its symbol table and call targets)")
         if fn["status"] == "matched":
             raise NetworkError(f"{fn['name']} is matched; it can't be split")
+        if proj["arch"] == "6510":  # the C64's routines are cut and joined by their bytes
+            return self._c64_split(agent, proj, fn, str(at), new_name)
         m = ADDRESS.match(str(at).strip())
         if not m:
             raise NetworkError("`at` must be an address like 0x80001234")
@@ -252,6 +257,11 @@ class RomEditMixin:
         """Put a fragment back into the function it belongs to (the reverse of split_function)."""
         self._rom_only(project, "merge_function")
         proj = self._project(project)
+        if proj["arch"] == "6510":  # the C64's routines are cut and joined by their bytes
+            link = self._link(project)
+            if link is not None:
+                raise NetworkError("in a room, merge_function is the host's: leave a note (add_note) saying what you found")
+            return self._c64_merge(agent, proj, self._function(function, project))
         if self.cfg(proj).get("platform") not in X86_PLATFORMS:
             raise NetworkError("merge_function is for PC programs: their 32-bit function boundaries are found by "
                                "following the code, and an old import could have cut one into pieces")
@@ -418,9 +428,14 @@ class RomEditMixin:
                 link.sync()
             return text
         old, new = old.strip(), new.strip()
-        if not (IDENT.match(old) and IDENT.match(new)):
-            raise NetworkError("old and new must be C identifiers")
         syms = self.symbols(proj["id"])
+        c64 = self._c64_addr(old, project)
+        if c64 is not None:  # name a C64 address directly: $695A or 0x695A
+            at = syms.by_addr.get(c64[1])
+            old = at.name if at is not None else f"D_{c64[1]:08X}"
+        if not (IDENT.match(old) and IDENT.match(new)):
+            raise NetworkError("old and new must be C identifiers"
+                               + (" (old can also be an address like $695A)" if proj["arch"] == "6510" else ""))
         addr = syms.resolve(old)
         if addr is None:
             raise NetworkError(f"`{old}` is not a symbol of this ROM: use a name from the assembly (func_/D_...) "

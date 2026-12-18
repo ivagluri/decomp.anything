@@ -41,6 +41,7 @@ from ..rom.symbols import ADDRESS, AUTO_TOKEN, Symbol, SymbolTable
 from .asmtrack import AsmTrackMixin
 from .autopilot import AutopilotMixin
 from .banked import BANKED_PLATFORMS, BankedMixin
+from .c64lane import _C64_ADDR, C64Mixin, _c64_under_rom
 from .contents import ContentsMixin
 from .creation import CreationMixin
 from .features import FeaturesMixin
@@ -69,7 +70,9 @@ __all__ = [
     "PLATFORM_STATUS",
     "SHORT_NAMES",
     "TOOLS",
+    "_C64_ADDR",
     "RomNetwork",
+    "_c64_under_rom",
 ]
 
 
@@ -87,6 +90,7 @@ def _stored(text: str | None, what: str, default: str = "{}"):
 class RomNetwork(
     AsmTrackMixin,
     BankedMixin,
+    C64Mixin,
     CreationMixin,
     ContentsMixin,
     PrefillMixin,
@@ -142,6 +146,17 @@ class RomNetwork(
         self.forks = ForkEngine(self)
         self.twins = Twins(self)
         self.permuter = Permuter(self)
+        self._rebase_roots()
+
+    def _rebase_roots(self) -> None:
+        """A workspace can be opened from another place than the one that made it (a Mac folder shared with Docker,
+        the same folder in WSL): a project whose stored folder is gone, but whose slug folder sits in this workspace,
+        moves there. Opening it where it was made moves it back the same way. (From valenvivaldi 881594df.)"""
+        for p in self.store.all("SELECT id, slug, root FROM projects"):
+            here = self.workspace / p["slug"]
+            if p["root"] and not Path(p["root"]).exists() and here.is_dir():
+                with self.store.tx() as db:
+                    db.execute("UPDATE projects SET root=? WHERE id=?", (str(here), p["id"]))
 
     def _require_budget(self, agent: Agent) -> None:
         """Your machine, your agent: no compile budget."""
@@ -205,6 +220,8 @@ class RomNetwork(
     def _function(self, name: str, project: str | None):
         """Functions can also be named by address (0x80001234), handy for agents reading assembly, and the way
         agents write names they read elsewhere (see _loose_functions)."""
+        if (row := self._c64_function(name, project)) is not None:  # $695A on the C64
+            return row
         m = ADDRESS.match(name.strip()) if name else None
         if m:
             proj = self._project(project)
@@ -398,6 +415,8 @@ class RomNetwork(
             return super()._asm_text(fn, proj)
         if self.is_banked(proj):
             return self.rename_tokens(proj, self._banked_asm_text(fn, proj))
+        if proj["arch"] == "6510":  # its chip registers and its own routines by name
+            return self.rename_tokens(proj, self._c64_listing(fn["asm"] or "", proj))
         return self.rename_tokens(proj, fn["asm"])
 
     @staticmethod

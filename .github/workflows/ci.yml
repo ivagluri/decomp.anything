@@ -242,13 +242,14 @@ jobs:
           cp src/decompnet/app/static/demo/demo-quest-64.z64 projects/demo-rom/build/
           uv run --no-sync pytest -ra tests/test_bridge.py tests/test_fork_judge.py tests/test_fork_link.py tests/test_forks.py
           uv run --no-sync pytest -ra tests/test_period_compilers.py -k 'n64 or m2c'
-      - name: Game Boy, NES and Master System lanes with native tools
+      - name: Game Boy, NES, Master System and C64 lanes with native tools
         run: |
           uv run --no-sync pytest -ra tests/test_gb.py tests/test_gb_asm.py tests/test_gb_hw.py tests/test_gb_map.py \
             tests/test_gb_toolchain.py tests/test_gb_set_aside.py tests/test_export_gb.py tests/test_documented.py \
             tests/test_asm_track.py tests/test_mos6502.py tests/test_nes.py tests/test_nes_asm.py tests/test_nes_engines.py \
             tests/test_nes_documented.py tests/test_export_nes.py tests/test_nes_sms_set_aside.py
           uv run --no-sync pytest -ra tests/test_z80.py tests/test_z80_reason.py tests/test_sms*.py tests/test_export_sms.py
+          uv run --no-sync pytest -ra tests/test_c64.py
 
   windows:
     name: Windows host behavior
