@@ -90,9 +90,11 @@ Compared in a separate bare review clone, with upstream 575b4a30, shared tip 532
 | SatyaSujitPasupuleti xbox360-import | Not ported: an experimental XEX import around Microsoft's proprietary XDK compiler. |
 | ianderse 7c50de8f (maspsx) | Superseded by the shared tip's per-profile ASPSX selection (#67, being ported with the PS1 work). Its worker-process responsiveness change is an architecture change of its own, not ported. |
 | mmatviyiv macho.py | Not ported: REA already reads Mach-O targets, and the app itself runs natively on the Mac. |
-| Nexhas28 Swift app | Not ported: an optional separate client; its branch removed Linux, Windows and PS2. |
+| Nexhas28 Swift app | Not wanted: it is a wrapper (it runs `uv run decomp` and shows the web UI in a WKWebView, with a native sidebar and overview), and assumes Docker and Rosetta for compilers this branch runs natively. A fully native client would be worth revisiting. |
 | LeonardoLimaMH f3afca86 | The repository is no longer available. |
 | talentoscope helper timeouts (529be387) | Not ported: they extend talentoscope's per-routine time budget for API helpers (05779db, 99a4e94), which this branch doesn't have. Port that helper loop as one piece of work if wanted. |
+
+Forks to check for new work, with the commit each was reviewed up to: [FORK_WATCH.md](FORK_WATCH.md).
 
 ### Still open
 
