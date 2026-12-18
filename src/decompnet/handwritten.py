@@ -18,9 +18,24 @@ never emit (PSY-Q's libgte is written in assembly; C that drives the GTE does it
 doesn't take); code that ends without a return or a jump and so runs on into the next function (an extra entry
 point into hand-written code: the splitter cut it off); or a first block that reads a temporary register (at, v0,
 v1, t0-t9) or k0/k1 before setting it (compiled code gets its arguments in a0-a3).
+
+SM83 (Game Boy, Game Boy Color), see sm83_reason. The split of a Game Boy ROM bounds each function by the next
+called address, so what it hands out isn't always a function: padding (00/FF bytes only), a stretch that runs 1 KiB
+without reaching the next function (graphics and tables after the last routine), bytes that are no instruction, or
+ones SDCC never writes (ld b, b: a register to itself; rst $38, an FF byte). SDCC can't write any of those. Of
+real code: a routine that runs on into the next one (it ends without a return or a jump: hand-written code that
+shares its tail), one that reads the carry or zero flag before setting it (C passes
+nothing in the flags), one that sets the stack pointer to an address (start-up code), or one with halt or stop (C
+writes those only as inline assembly, which decomp.wtf doesn't take). And what SDCC (GBDK-2020 4.5, SDCC 4.5.1) never
+writes, measured: a routine that reads h or l before setting them (it passes arguments in a, e, de and bc; hl never),
+a jr out of the function (its jr stays inside one; it reaches other functions with jp, conditional tail calls
+included), a call followed by a ret no branch reaches (a call at the end becomes a jp), and a routine that takes its
+return address first (`pop hl`, `ld hl, sp+$00`: it reads the bytes after its call).
 """
 
 from __future__ import annotations
+
+import re
 
 _SCRATCH = (0, 11, 12)  # never an argument, never read by compiled code before it's set
 
@@ -237,4 +252,141 @@ def mips_reason(code: bytes, big_endian: bool, platform: str = "") -> str | None
                 name = names.get(early[0], f"t{early[0] - 8}")
                 return f"reads {name} before setting it: compiled code gets its arguments in {args}"
             return None
+    return None
+
+
+
+# ------------------------------------------------------------------------------------------------ SM83
+
+_SM83_UNDEFINED = {0xD3, 0xDB, 0xDD, 0xE3, 0xE4, 0xEB, 0xEC, 0xED, 0xF4, 0xFC, 0xFD}  # no instruction has them
+_SM83_COND = re.compile(r"^(jr|jp|call|ret) (n?[zc]),?")  # a branch on a flag
+_SM83_ZC = re.compile(r"^(add a|adc|sub|sbc|and|xor|or|cp|daa|rlca|rrca|rla|rra|rlc|rrc|rl |rr |sla|sra|srl|swap)\b")
+_SM83_Z = re.compile(r"^((inc|dec) ([abcdehl]|\[hl\])|bit )")  # sets the zero flag, not the carry
+_SM83_C = re.compile(r"^(scf|add hl|add sp|ld hl, sp)")  # sets the carry, not the zero flag
+_SM83_READS_C = re.compile(r"^(adc|sbc|rla|rra|rl |rr |ccf)\b")
+_SM83_BRANCH = re.compile(r"^(jr|jp|call|ret|reti|rst)\b")
+_SM83_SELF_MOVE = re.compile(r"^ld ([abcdehl]), \1$")  # ld b, b: a register to itself (0x40 0x49 ... bytes)
+
+
+def sm83_reason(code: bytes, base: int = 0, capped: bool = False) -> str | None:
+    """Why this Game Boy function (its code, from the entry at `base`) isn't code SDCC compiled, or None.
+    `capped`: the split gave it its longest size, not having found the next function."""
+    from .rom import sm83
+
+    if not code:
+        return None
+    if all(b in (0x00, 0xFF) for b in code):
+        return "padding (00 or FF bytes only), not a function"
+    if capped:
+        return "the split ran 1 KiB without reaching the next function: its end isn't known (data follows code)"
+    insns, off = [], 0
+    for addr, text, ln in sm83.disassemble(code, base):
+        if text.startswith("db $") and code[off] in _SM83_UNDEFINED:
+            return f"bytes that are no instruction (at ${addr:04x}): data, not code"
+        if _SM83_SELF_MOVE.match(text) or text == "rst $38":  # no compiler writes these: bytes of graphics do
+            return f"{text} at ${addr:04x}, which SDCC never writes: data, not code"
+        insns.append((addr, text, ln))
+        off += max(1, ln)
+    addr, last, ln = insns[-1]
+    ends = last in ("ret", "reti", "jp hl") or re.match(r"^(jp|jr) \$", last) is not None
+    if not ends or addr + ln > base + len(code):
+        return "runs on into the next function (it ends without a return or a jump): hand-written"
+    z = c = False
+    for _addr, text, _ln in insns:
+        cond = _SM83_COND.match(text)
+        if (cond and ((cond.group(2)[-1] == "z" and not z) or (cond.group(2)[-1] == "c" and not c))) \
+                or (_SM83_READS_C.match(text) and not c):
+            flag = "zero" if cond and cond.group(2)[-1] == "z" else "carry"
+            return f"reads the {flag} flag before setting it ({text}): C passes nothing in the flags"
+        if _SM83_BRANCH.match(text):
+            break
+        if _SM83_ZC.match(text):
+            z = c = True
+        elif _SM83_Z.match(text):
+            z = True
+        elif _SM83_C.match(text):
+            c = True
+    for _addr, text, _ln in insns:  # its return address taken before anything is pushed: it reads what follows its call
+        if text.startswith("push ") or _SM83_BRANCH.match(text):
+            break
+        if re.match(r"^pop (hl|de|bc)$", text) or text == "ld hl, sp+$00":
+            return (f"{text} first: it takes its return address to read the bytes after its call (or to go elsewhere), "
+                    "hand-written")
+    if (early := _sm83_hl_first(insns)):
+        return f"reads {early} before setting it: SDCC passes arguments in a, e, de and bc, never in hl"
+    end = base + len(code)
+    targets = {int(m.group(1), 16) for _, text, _ in insns if (m := _SM83_JUMP_TO.match(text))}
+    for i, (addr, text, _ln) in enumerate(insns):
+        if text.startswith("ld sp, $"):
+            return "sets the stack pointer to an address: start-up code, hand-written"
+        if text.startswith("stop"):
+            return (f"stop at ${addr:04x} (the Color's speed switch, or low power): C writes it only as inline "
+                    "assembly, which isn't taken")
+        if text == "halt":
+            return f"halt at ${addr:04x}: C writes it only as inline assembly, which isn't taken"
+        if text.startswith("jr ") and not base <= (to := int(text.rsplit("$", 1)[1], 16)) < end:
+            return f"{text} leaves the function (to ${to:04x}): SDCC's jr stays inside one, other code it reaches with jp"
+        nxt = insns[i + 1] if i + 1 < len(insns) else None
+        if re.match(r"^call \$", text) and nxt and nxt[1] == "ret" and nxt[0] not in targets:
+            return f"{text} then ret (at ${addr:04x}): SDCC writes a call at the end as a jp"
+    return None
+
+
+_SM83_JUMP_TO = re.compile(r"^(?:jr|jp)\b.*\$([0-9a-f]{4})$")  # a branch with its target
+
+
+def _sm83_hl_first(insns: list) -> str | None:
+    """`h`, `l` or `hl` when the first block reads it before setting it (saving it with push doesn't count: an
+    interrupt handler does that), else None."""
+    known: set[str] = set()
+    for _, text, _ in insns:
+        op, _, rest = text.partition(" ")
+        args = [a.strip() for a in rest.split(",")] if rest else []
+        if op in ("call", "ret", "reti", "rst", "jr", "jp") and args != ["hl"]:
+            return None  # the first block ends
+        reads, writes = set(), set()
+        regs = lambda a: {"h", "l"} if re.search(r"\bhl\b", a) else {a} & {"h", "l"}  # noqa: E731
+        if op in ("ld", "ldh"):
+            dest = args[0] if args else ""
+            if dest.startswith("("):
+                reads |= regs(dest)
+            else:
+                writes |= regs(dest)
+            reads |= set().union(*(regs(a) for a in args[1:])) if len(args) > 1 else set()
+            if dest == "sp":
+                reads |= regs(args[1])
+        elif op == "pop":
+            writes |= regs(args[0])
+        elif op == "push":
+            pass
+        elif op in ("inc", "dec", "rlc", "rrc", "rl", "rr", "sla", "sra", "srl", "swap", "set", "res"):
+            reads |= regs(args[-1])
+            writes |= regs(args[-1]) if not args[-1].startswith("(") else set()
+        elif op == "add" and args and args[0] == "hl":
+            reads |= {"h", "l"} | regs(args[1])
+            writes |= {"h", "l"}
+        elif op in ("add", "adc", "sub", "sbc", "and", "xor", "or", "cp", "bit", "jp"):
+            reads |= set().union(*(regs(a) for a in args)) if args else set()
+        early = reads - known
+        if early:
+            return "hl" if early == {"h", "l"} else early.pop()
+        known |= writes
+    return None
+
+
+def sm83_routine(code: bytes, base: int = 0) -> int | None:
+    """How long the routine at the start of a Game Boy function is, when the split ran it on into what follows
+    (padding, data, or code with no entry of its own): up to its first return or jump that no earlier branch goes
+    past, if that's code SDCC could have written (sm83_reason). None: no such end before the function's own."""
+    from .rom import sm83
+
+    far, off = base, 0
+    for addr, text, ln in sm83.disassemble(code, base):
+        if text.startswith("db $"):
+            return None
+        if (m := re.match(r"^(jr|jp)\b.*\$([0-9a-f]{4})$", text)):
+            far = max(far, int(m.group(2), 16))  # a branch inside: the routine goes on at least that far
+        off += max(1, ln)
+        if (text in ("ret", "reti") or re.match(r"^(jp|jr) \$", text)) and far < addr + ln:
+            return off if off < len(code) and sm83_reason(code[:off], base) is None else None
     return None

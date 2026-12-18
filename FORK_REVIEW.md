@@ -27,9 +27,25 @@ DECOMP_HOME="$(mktemp -d)" uv run decomp
 
 The test command uses zsh or Bash. At `d36dda3`, 121 passed and 28 skipped due to missing demo ROM or build prerequisites and Ghidra/Java requirements. Ruff and JavaScript syntax checks passed. Pyright stayed at the existing 35-error baseline. Full CI, Intel Mac, Windows/WSL and PS2 execution under Docker remain unverified for this branch.
 
+### 8-bit comparison (18 December 2026)
+
+Compared in a separate bare review clone, with upstream 575b4a30, shared tip 532ae41f, SynapticDreams c5d3dd39 and talentoscope 529be387.
+
+- **The shared tip carries most of the work.** `upstream..532ae41f` is 114 commits and 250 files (+36.7k lines). It includes the Game Boy, SMS/Game Gear and NES lanes, their assembly tracks and byte-for-byte exports, plus about 20 PS1 commits and helper/room changes. A trial merge into this branch conflicts in 55 files, almost all in app core.
+- **The two tails barely overlap.** SynapticDreams adds 39 SMS/GG commits (270 files, +22.6k): resplit retention, annotation evidence, mapper qualification and review queues. talentoscope adds the C64 track and helper timeouts (63 files, +8k), and changes only 12 lines in the GB modules. Its 210c258 merge of an older `synaptic/main` re-adds disassemblers already in the shared tip. They share 14 touched files, all in app core.
+- **Game Boy is the foundation.** SMS and NES assembly and export import `gb_build`, `gb_asm` and `export_gb`. C64 imports `gb`, `gb_asm` and `mos6502`. The order is GB, then NES, SMS from the SynapticDreams tail, and C64 from talentoscope. Port talentoscope's helper-timeout changes separately from platform code.
+- **Port by hand. Neither cherry-pick nor merge works.** Giveen split the old `engine.py` into smaller modules (815 lines now). The forks grew the monolithic file to 4,000 lines, with about 200 platform references. Wire each platform into giveen's modules.
+- **Every 8-bit tool has a macos-arm64 pin.** GBDK-2020 4.5.0 is native arm64, although its banner says "ppc". RGBDS 1.0.4 is a universal binary and mgbdis is a script. WLA-DX and cc65 build from source, which needs `toolchains._build` from the fork.
+
+### Game Boy leaf layer (working tree, not yet committed)
+
+Ported from 532ae41f: `sm83`, `gb`, `gb_hw`, `gb_mgbdis`, `gb_build`, `gb_asm`, `gb_trace`, `export_gb`, `export_gb_build` and `gbhw/`. Also ported are the SM83 part of `handwritten`, the SM83 decoder hook in `scoring`, `elfobj.function_from_payload`, GB detection in `detect` (keeping giveen's picked filenames) and the GBDK/mgbdis/RGBDS pins. Lint and type fixes leave ruff clean and Pyright at the 35-error baseline. PS1 GTE, Z80 and 6502 code was left out.
+
+With native tools installed, 144 GB tests pass with none skipped. These include SDCC compiling to exact SM83 bytes and the mgbdis split rebuilding through RGBDS. Ten tests need the app path (import/split, function brief, page drop) and are marked `xfail(strict=True)`. The full suite shows no new failures against f623459. The 25 failures and 34 errors that remain there also occur at HEAD (missing demo ROM and build prerequisites, local `projects/zlib-n64`).
+
 ### Next task
 
-Compare the two 8-bit branches before porting code. Their shared tip is `532ae41ff9414317c6b2470cdfa98c36c85e08fd`. The pinned SynapticDreams and talentoscope heads linked below each have 39 additional commits. Fetch both histories into a separate review checkout if the objects are absent. Run `git log --left-right --cherry-pick --oneline c5d3dd39...529be387` and map shared import, export and test dependencies before choosing the first platform. Bring over one platform at a time. Verify a small fixture imports, exports and rebuilds byte-for-byte on the Mac. Track documented assembly, successful reassembly and matched C separately.
+Wire Game Boy into the app until the ten strict xfails pass, then remove their marks. Start with the GB branch of `rom/split.py` (fork diff +101) and the import path in `app/creation.py`. Then add function briefs, matching through the engine modules (`RomNetwork` set-aside and rename) and the page drop in `app.js`. Use the shared tip's `engine.py` and `banked_import.py` as reference only. Then verify a fixture through the UI: import, match one function in C, export, and rebuild byte for byte. After that, move on to NES.
 
 ## Integration branch
 
