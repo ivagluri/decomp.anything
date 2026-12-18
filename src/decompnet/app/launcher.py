@@ -4,6 +4,7 @@ and desktop shortcut (Windows). Each just runs `decomp`, which opens the app in 
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -35,21 +36,22 @@ def install_launcher() -> str:
         os.chmod(entry, 0o755)
         return f"added decomp.wtf to your apps menu ({entry})"
     if sys.platform == "darwin":
-        app = Path.home() / "Applications" / "decomp.wtf.app"
+        app = Path.home() / "Applications" / "decomp.anything.app"
         macos = app / "Contents" / "MacOS"
         macos.mkdir(parents=True, exist_ok=True)
         (app / "Contents" / "Info.plist").write_text(
             '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
-            "<key>CFBundleName</key><string>decomp.wtf</string>"
-            "<key>CFBundleIdentifier</key><string>wtf.decomp.app</string>"
-            "<key>CFBundleExecutable</key><string>decomp-wtf</string>"
+            "<key>CFBundleName</key><string>decomp.anything</string>"
+            "<key>CFBundleIdentifier</key><string>anything.decomp.app</string>"
+            "<key>CFBundleExecutable</key><string>decomp-anything</string>"
             "<key>CFBundlePackageType</key><string>APPL</string>"
             "<key>LSUIElement</key><true/></dict></plist>\n", encoding="utf-8")
-        script = macos / "decomp-wtf"
-        script.write_text(f'#!/bin/sh\nexec "{exe}" >/dev/null 2>&1\n', encoding="utf-8")
+        script = macos / "decomp-anything"
+        script.write_text('#!/bin/sh\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"\n'
+                          f'exec {shlex.quote(exe)} >/dev/null 2>&1\n', encoding="utf-8")
         os.chmod(script, 0o755)
-        return f"added decomp.wtf to {app.parent}"
+        return f"added decomp.anything to {app.parent}"
     if sys.platform == "win32":
         # Windows says where the Start menu and the desktop are (a desktop is often in OneDrive); a path with an
         # apostrophe in it (a user name) is quoted for PowerShell

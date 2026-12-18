@@ -89,7 +89,8 @@ Everything runs on your computer. No account, no telemetry, nothing uploaded.
 
 ## Install
 
-decomp.anything runs on **Linux x86-64** and, through **WSL 2**, on Windows. macOS isn't supported. It needs
+decomp.anything runs on **Linux x86-64** and, through **WSL 2**, on Windows.
+**Apple Silicon Macs** have experimental native support. It needs
 Python 3.12 or newer and [uv](https://docs.astral.sh/uv/). Node.js is needed for npm-based agents and for REA; Java
 21 or newer is needed for Ghidra.
 
@@ -104,6 +105,23 @@ uv run decomp
 
 That starts the app and opens it in your browser. Projects live in `~/Decomp` by default; set `DECOMP_HOME` to put
 them elsewhere.
+
+**Apple Silicon.** Run the checkout as above. The browser UI and native matching work without Docker.
+Install the compilers and helpers you need with the tools page or the following commands.
+
+```bash
+for tool in gcc-2.7.2-kmc gcc-2.7.2-psx gcc-2.8.1-psx agbcc luvdis m2c; do
+  uv run decompnet toolchain install "$tool"
+done
+uv run python tools/ci/check_mac_compilers.py
+uv run decomp shortcut
+```
+
+The shortcut in `~/Applications` starts this checkout. Keep its folder and virtual environment in place.
+The comparison checks N64 and PS1 objects and GBA assembly against 16 Linux reference outputs. Native
+compiler jobs use macOS sandbox-exec in automatic mode. An optional experimental PS2 path requires a
+running Docker engine with Linux x86 and 32-bit support. Its compiler image is pulled when you install EE-GCC.
+Intel Mac compiler coverage is unverified. See [the integration review](FORK_REVIEW.md) for provenance.
 
 **Desktop install from the checkout.** The repository's own installers install this checkout, not the upstream
 release:
@@ -544,9 +562,11 @@ out of git: they're regenerated from your own copy.
 **Proprietary compilers** (IDO, CodeWarrior, CodeWarrior for DS) are only installed after you accept that. Heavy
 tools run with a memory cap.
 
-**Windows.** Several compilers (KMC GCC, the PlayStation GCCs, EE-GCC, agbcc) only exist as Linux programs, so
-decomp.anything runs inside WSL 2 there. The installer sets that up; you use the app in your browser as usual, and
-results are byte-identical to Linux. macOS isn't supported.
+**Windows.** The installer sets up WSL 2 to run the Linux compiler builds. Open the app in your browser.
+
+**Nintendo DS.** For an encrypted game you own, set `DECOMP_ARM7_BIOS` to your own 16 KiB ARM7 BIOS before
+starting the app. A generated project keeps a local copy in its ignored `extract/` directory for rebuilds.
+Keep the BIOS and ROM private.
 
 **When something goes wrong.** A failed import stays on screen with the reason and what happened. **Copy for a bug
 report** puts the version, the error and the log on your clipboard. The full log is `.decomp/logs/decomp.log` in your

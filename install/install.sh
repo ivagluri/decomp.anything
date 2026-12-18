@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# decomp.anything installer for Linux (Windows: install.ps1, in PowerShell). macOS isn't supported.
+# decomp.anything installer for Linux and macOS (Windows: install.ps1, in PowerShell).
 #
 # From a checkout:
 #   bash install/install.sh
@@ -70,13 +70,12 @@ IN_BOX=""
 bold "decomp.anything setup"
 OS="$(uname -s)"
 case "$OS" in
-  Linux) ;;
-  Darwin) fail "macOS isn't supported: decomp.anything runs on Linux and on Windows (in WSL 2), on x86-64 PCs (the games' compilers are x86 programs). On an Intel Mac, an x86-64 Linux virtual machine works too." ;;
-  *) fail "this installer is for Linux; on Windows run in PowerShell: irm https://raw.githubusercontent.com/giveen/decomp.anything/main/install/install.ps1 | iex" ;;
+  Linux|Darwin) ;;
+  *) fail "Use Linux or macOS, or run install/install.ps1 on Windows." ;;
 esac
-case "$(uname -m)" in
-  x86_64|amd64) ;;
-  *) fail "decomp.anything needs a 64-bit Intel or AMD PC for now: the games' compilers are x86 programs, and this computer's processor is $(uname -m)" ;;
+case "$OS-$(uname -m)" in
+  Linux-x86_64|Linux-amd64|Darwin-arm64|Darwin-x86_64) ;;
+  *) fail "No compiler builds for $OS on $(uname -m)" ;;
 esac
 command -v curl >/dev/null || fail "curl is required"
 

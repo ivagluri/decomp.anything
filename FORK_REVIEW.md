@@ -1,0 +1,57 @@
+# Consolidating decomp.anything on macOS
+
+Review snapshot, 17 December 2026. Keep [giveen](https://github.com/giveen/decomp.anything/commit/a37f31b9d77cfa800963e4fcdb66f4201a2adc37) as the integration base. It already contains the archived [final upstream revision](https://github.com/i12bp8/decomp.wtf/commit/575b4a30ed481ff5497dfb9ce4f599368a95a04a), plus 163 commits including REA, project recovery, Windows and CI work. Preserve the browser UI, Linux and WSL. Make Apple Silicon the first tested Mac host. Track Intel compatibility separately.
+
+## Integration branch
+
+The `integration/macos-first` branch implements a first set of ports. The rest of the review below records the original assessment and remaining opportunities.
+
+| Included here | Source |
+| --- | --- |
+| Apple Silicon N64 and PS1 compiler pins with Intel and Linux entries preserved | ianderse 589de11e, e87d34b7, 72718661 |
+| Native agbcc archive and Mac data directory override | Nexhas28 88435261 and Shane McGovern's bbb8fef5 via talentoscope |
+| OS certificate handling, shared WSL staging, PS2 overlays and Thumb boundaries | Valentin Vivaldi 85f20532, 04310cca, fb337957, f35fa4d2 |
+| DS unit boundaries, instruction modes and optional local BIOS | OMGitsMatt45 2e09e466 |
+| Firmware and DOS investigation guidance | eparadis 85356146 |
+| Compiler startup errors reported to the caller | Adapted from talentoscope 96192bb2 |
+
+The Mac compiler container is disposable per invocation. It uses the pinned Debian runtime already used by WSL and mounts the selected tools read-only. Only EE-GCC and its runtime take this route. Docker execution on Apple Silicon is still experimental.
+
+The Linux reference hashes in `tools/ci/linux_compilers.sha256` came from the registry's x86-64 Linux compilers. Run `uv run python tools/ci/check_mac_compilers.py` with all four native compilers installed to repeat the comparison. Each source has three object hashes and one agbcc assembly hash. A changed digest needs investigation before updating these references.
+
+The separate Swift app, PS1 and PS2 port runtimes, new 8-bit platform engines, Mach-O tracker and helper scheduling changes remain outside this branch. Current app updates still point at giveen. Until the integration branch is published, use this checkout's launcher to retain its changes.
+
+## What would merge?
+
+Each row compares the indicated head independently against giveen. Commits count all commits after the archived tip for the five requested decomp.wtf forks. Files are changes since the merge base. Conflicts count Git conflict reports from a trial merge, which can miss incompatible behavior even when text merges cleanly.
+
+| Source | Commits | Files | Conflicts | Recommended scope |
+| --- | ---: | ---: | ---: | --- |
+| [valenvivaldi](https://github.com/valenvivaldi/decomp.wtf/commit/f35fa4d2b2114d391f7a1d93d2e1110283c10e84) | 27 | 48 | 18 | Mac certificates and compiler container, then GBA boundaries, PS2 overlays and per-function profiles. Reconcile review and scheduling features separately. |
+| [ianderse](https://github.com/ianderse/decomp.wtf/commit/88dad752060bc77abaf52729c7b6a0ab67ba3b91) | 141 | 148 | 20 | Native PS1 and N64 tools first. Then PS1 assembly fidelity, compiler diagnostics and local permuter. Keep port runtime optional. |
+| [talentoscope](https://github.com/talentoscope/decomp.wtf/commit/529be387ce879b7ebb9e8dcf88a342bedef5a96a) | 153 | 276 | 57 | Game Boy, SMS/Game Gear, NES and C64 support. Preserve separate measures of documented assembly, successful reassembly and matched C. Separate helper timeouts from platform code. |
+| [OMGitsMatt45](https://github.com/OMGitsMatt45/decomp.wtf/commit/b4cc422738341b14e542b7fa0b225c05a5927d26) | 848 | 1,130 | 66 | Review [DS import and ARM/Thumb handling](https://github.com/OMGitsMatt45/decomp.wtf/commit/2e09e46609c3ec701dedb0035fbb0e5206def432) and WSL fixes independently. Isolate native Windows tooling and the large PS2 C++/graphics runtime from the Python app. |
+| [eparadis](https://github.com/eparadis/decomp.wtf/commit/85356146dd1cc3eb4189c204963ac45dbd45ce2e) | 3 | 5 | 1 | Only README conflicts. Adapt embedded firmware and DOS reconstruction notes for the existing analysis workflow. Preserve attribution and skip the replacement front page. |
+
+## First integration series
+
+1. **Mac startup and analysis.** The current [host detection](src/decompnet/hostenv.py), [launcher](src/decompnet/app/launcher.py) and [service](src/decompnet/app/service.py) already have Mac paths. Run from a checkout first. Replace the blanket x86 warning in [setup](src/decompnet/app/cli.py) and [toolchain status](src/decompnet/toolchains.py) with per-tool availability. An arm64 registry entry alone doesn't prove a binary runs natively. Adapt [system certificate support](https://github.com/valenvivaldi/decomp.wtf/commit/85f205327bda02dd664c1c925e83af31f6549c03) and regenerate the lock. Its isolated trial conflicted only in uv.lock. Test a clean start, browser open, import, MCP connection and shutdown with Docker absent. Check launcher and updater destinations before distributing an app.
+2. **Native matching.** Compare ianderse's [PS1 GCC](https://github.com/ianderse/decomp.wtf/commit/72718661ed534975dc10da29f42c093e4ac6169b), [binutils](https://github.com/ianderse/decomp.wtf/commit/e87d34b768ad211bb1994ddbfe2b7812cd467c89) and [KMC GCC](https://github.com/ianderse/decomp.wtf/commit/589de11ea07c60c6da5cfb79e2009abd17bf9a2e) against [Nexhas28's source builds and verification scripts](https://github.com/Nexhas28/decomp.wtf/tree/884352616c12f9b86bd86c71f166d62ccbb54bdf/macos/toolchains), especially its GBA agbcc. Choose one verified build per tool and host in [toolchains.toml](src/decompnet/toolchains.toml). Preserve existing pins for other hosts. Verify source, checksums and redistribution terms before shipping binaries. Compare objects from the same source, flags and paths against Linux, covering floating constants, diagnostics, and representative functions. Fail on one-sided crashes as well as byte differences. Keep [PS1 maspsx changes](https://github.com/ianderse/decomp.wtf/commit/7c50de8fd362ceb13e59dd7c71127227601b9c00) separate so a change of assembler cannot conceal a compiler regression.
+3. **Optional Linux compilers.** Adapt [valenvivaldi's compiler container](https://github.com/valenvivaldi/decomp.wtf/commit/04310ccaf1f98c01ef30c6d0f111db7bb086801b). The isolated trial conflicted in compiler.py, project.py and toolchains.py. Reuse WSL staging, preserve existing Windows routing and restrict fallback to approved compiler families and their dependencies. The donor's parts-based predicate could also route unrelated Linux utilities. Test the i386 runtime archive path on Mac, including the existing Debian alternative. Keep compiler mounts read-only, bound writable work areas, disable container networking and enforce resource limits. Verify real EE-GCC execution under emulation before claiming PS2 support. Report unavailable tools individually. Native execution also needs explicit isolation review because auto mode can fall back to no sandbox.
+4. **Expand by target.** [PS2 overlay filtering](https://github.com/valenvivaldi/decomp.wtf/commit/fb337957a98c0ad501d0534bc71c4fbf0d6abf4e) and [GBA Thumb BL boundaries](https://github.com/valenvivaldi/decomp.wtf/commit/f35fa4d2b2114d391f7a1d93d2e1110283c10e84) applied independently without text conflicts. Test both with small fixtures first. The PS2 compiler profile commit 881594df alone produced seven conflicts. Carry profiles through judging and exported rebuilds together. For each new platform require import, round-trip export and an independent byte comparison. Run the existing Linux and Windows checks alongside a Mac job.
+
+## Other repositories worth tracking
+
+- [Nexhas28](https://github.com/Nexhas28/decomp.wtf/tree/884352616c12f9b86bd86c71f166d62ccbb54bdf/macos) is the strongest additional Mac find. Its Swift app is a useful optional client later. Its branch removed Linux and Windows support and disabled PS2. A whole merge yielded 93 conflicts and diverges back at 8e2642a6. Check the actual registry and source because some Docker instructions remain in the README.
+- [mmatviyiv's macos branch](https://github.com/mmatviyiv/decomp.wtf/blob/5c8d923ca1a43ea9d25bb1815c0962ff5f2b77fd/src/pet/macho.py) reads Mach-O function starts. Evaluate that reader against REA for Mac **targets** separately from running the app on a Mac. The fork adds a separate tracker.
+- [SynapticDreams](https://github.com/SynapticDreams/decomp.wtf/commit/c5d3dd39b3d26edeb2af6ca24813664e3ebafc2e) and talentoscope share 114 commits beyond upstream through 532ae41f, with 39 unique commits each. Integrate the shared history once, then compare SMS mapping and resplit recovery against the C64 work. brbselling points at the same tip as SynapticDreams.
+- [LeonardoLimaMH](https://github.com/LeonardoLimaMH/decomp.anything/commit/f3afca86e4154293916c25f6db554e052149265a) adds claim ordering, size filters and progress scopes on the giveen line. Compare its queue semantics with valenvivaldi's before changing how helpers acquire work. [alexander-james-gamino](https://github.com/alexander-james-gamino/decomp.wtf/commit/93b8911861130b411094a602909c33cc6e42226a) adds checks for assembly hidden in header macros. Review these independently of scheduling.
+- Other focused leads include [GBA partial calls](https://github.com/bpstuder/decomp.wtf/commit/fcbc2fa18958a9c99ec69dccf4db8adabda12a75), [Unity IL2CPP](https://github.com/GuilhermeFaga/decomp.wtf/tree/unity-il2cpp) and [Xbox 360 import](https://github.com/SatyaSujitPasupuleti/decomp.wtf/tree/xbox360-import). Check existing coverage before importing overlapping features.
+
+For ongoing maintenance, record donor SHA, local commit, tests and deliberate omissions for each port. Preserve authorship where possible. Compare subsequent donor changes from the recorded SHA and check equivalent patches before replaying them. Avoid automatic merges across the forks.
+
+## Initial review evidence and limits
+
+GitHub returned 331 direct fork records for the original and 25 for giveen. The quick scan used push dates later than fork creation to prioritize branch inspection, including non-default branches. This can miss nested forks, independent copies and changes outside that filter. Merge trials used a temporary bare repository and Git merge-tree. Individual commit trials used giveen's tree with the donor commit's parent as the synthetic base.
+
+On macos-arm64, an isolated archive of a37f31b9 with locked dev dependencies passed 18 tests across test_hostenv.py, test_toolchains.py and test_wsl.py. Six skipped for missing KMC GCC, zstandard, or Linux with a cached EE-GCC archive. The registry listed runtime-i386, ee-gcc-2.96, agbcc, upx, wabt, kuna and adb as unsupported on this host. No donor binaries were executed during the initial assessment. Full app startup, compiler parity, container execution and the full CI suite remain unverified.

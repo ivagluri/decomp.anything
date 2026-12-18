@@ -47,7 +47,7 @@ TC = sys.argv[1] if len(sys.argv) > 1 else "{tc}"
 lines = [
     "rule configure", "  command = python3 configure.py", "  generator = 1",
     "build build.ninja: configure | configure.py",
-    "rule cc", f"  command = {{TC}}/gcc -B{{TC}}/ -c -G0 -mips3 -mgp32 -mfp32 -O2 $in -o $out",
+    "rule cc", f'  command = "{{TC}}/gcc" "-B{{TC}}/" -c -G0 -mips3 -mgp32 -mfp32 -O2 $in -o $out',
     "rule game", "  command = python3 link.py $out $in",
     "rule check", "  command = python3 check.py $in $out",
 ]

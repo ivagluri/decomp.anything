@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 
-from . import wsl
+from . import linuxbox, wsl
 
 MANIFEST = ".decompnet-toolchain.json"
 LINUX = "linux-x86_64"
@@ -81,6 +81,10 @@ class Toolchain:
         """A Linux-only toolchain on Windows: installed from its Linux build and run inside WSL 2 (see wsl.py)."""
         return wsl.wanted() and not self.git and not self.parts_for() and bool(self.parts_for(LINUX))
 
+    @property
+    def via_container(self) -> bool:
+        return current_platform().startswith("macos-") and self.id in {"ee-gcc-2.96", "runtime-i386"} and not self.parts_for()
+
     def linux_parts(self) -> list[dict]:
         return [p for p in self.parts if WSL_PLATFORM in p.get("platforms", [])] or self.parts_for(LINUX)
 
@@ -88,7 +92,7 @@ class Toolchain:
     def supported(self) -> bool:
         """Whether this toolchain can be installed on this computer (on Windows, Linux ones through WSL 2)."""
         return (self.system or bool(self.git) or bool(self.npm) or bool(self.pip) or bool(self.parts_for())
-                or self.via_wsl)
+                or self.via_wsl or self.via_container)
 
 
 def current_platform() -> str:
@@ -101,10 +105,9 @@ def current_platform() -> str:
 
 
 def unsupported_cpu() -> str | None:
-    """Why this computer can't run the games' compilers, or None: they're x86 programs, which an ARM computer
-    (a Raspberry Pi, an ARM laptop or server) doesn't run."""
+    """Why this computer can't run the games' compilers, or None: Apple Silicon has native builds for selected tools."""
     machine = current_platform().split("-", 1)[1]
-    if machine == "x86_64":
+    if machine == "x86_64" or current_platform() == "macos-arm64":
         return None
     return (f"decomp.wtf needs a 64-bit Intel or AMD PC for now (the games' compilers are x86 programs; this "
             f"computer's processor is {machine})")
@@ -128,11 +131,14 @@ def get(tid: str) -> Toolchain:
 
 def data_dir() -> Path:
     """Per-user data directory for decompnet (toolchains, caches)."""
+    env = os.environ.get("XDG_DATA_HOME")
+    if env:  # set explicitly: it wins on every platform
+        return Path(env) / "decompnet"
     if sys.platform == "win32":
         return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "decompnet"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "decompnet"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "decompnet"
+    return Path.home() / ".local" / "share" / "decompnet"
 
 
 def root() -> Path:
@@ -143,6 +149,8 @@ def root() -> Path:
 def _manifest(tid: str, linux: bool | None = None) -> Path:
     """The manifest an install writes. A WSL install lives under wsl/, but an older one may be at the root."""
     tc = get(tid)
+    if tc.via_container and linux is not False:
+        return root() / "linux" / tid / MANIFEST
     if linux is None:
         if tc.via_wsl:
             wsl_dir = root() / "wsl" / tid
@@ -155,10 +163,8 @@ def _manifest(tid: str, linux: bool | None = None) -> Path:
 
 
 def path(tid: str, linux: bool | None = None) -> Path:
-    """Where a toolchain is installed. `linux`: its Linux build for WSL (default: when that's how it runs here)."""
-    if linux is None:
-        return _manifest(tid).parent
-    return (root() / "wsl" / tid if linux else root() / tid)
+    """Where a toolchain is installed. `linux`: its Linux build for WSL or Docker."""
+    return _manifest(tid, linux).parent
 
 
 def _windows_registry_paths() -> list[Path]:
@@ -263,9 +269,9 @@ def require(tid: str, linux: bool | None = None) -> Path:
 
 
 def runtime_dirs(tid: str) -> tuple[Path, ...]:
-    """The toolchain plus everything it requires, for mounting into the sandbox (all Linux builds for WSL)."""
+    """The toolchain plus everything it requires, for mounting into the sandbox (Linux builds for WSL or Docker)."""
     tc = get(tid)
-    linux = tc.via_wsl
+    linux = tc.via_wsl or tc.via_container
     return (require(tid, linux), *(require(dep, linux) for dep in tc.requires))
 
 
@@ -348,11 +354,17 @@ def _extract(archive: Path, dest: Path, subdir: str | None) -> None:
 
 
 def install(tid: str, *, accept_license: bool = False, force: bool = False, log=print, linux: bool | None = None) -> Path:
-    """Install a toolchain (and what it requires). `linux`: its Linux build, to run inside WSL (default: when
+    """Install a toolchain (and what it requires). `linux`: its Linux build for WSL or Docker (default: when
     that's how it runs on this computer)."""
     tc = get(tid)
-    linux = tc.via_wsl if linux is None else linux
-    if linux:
+    linux = (tc.via_wsl or tc.via_container) if linux is None else linux
+    if linux and tc.via_container:
+        if tc.kind == "compiler" and (force or not installed(tid, linux)):
+            try:
+                linuxbox.prepare()
+            except RuntimeError as exc:
+                raise ToolchainError(str(exc)) from exc
+    elif linux:
         ok, why = wsl.status()
         if not ok:
             raise ToolchainError(f"{tc.name} runs in WSL 2 on Windows. {why}")
@@ -380,7 +392,8 @@ def install(tid: str, *, accept_license: bool = False, force: bool = False, log=
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
-    log(f"{tid}: installing {tc.name} [{tc.license}]" + (" (Linux build, runs in WSL 2)" if linux else ""))
+    host = "Docker" if tc.via_container else "WSL 2"
+    log(f"{tid}: installing {tc.name} [{tc.license}]" + (f" (Linux build, runs in {host})" if linux else ""))
     pinned = []
     try:
         if tc.git:
@@ -422,7 +435,7 @@ def install(tid: str, *, accept_license: bool = False, force: bool = False, log=
     (dest / MANIFEST).write_text(json.dumps({
         "id": tid, "name": tc.name, "license": tc.license, "source": tc.source,
         "parts": pinned, "commit": tc.commit or None, "installed_at": time.time(),
-        "license_accepted": bool(tc.proprietary and accept_license), "wsl": linux,
+        "license_accepted": bool(tc.proprietary and accept_license), "wsl": linux and tc.via_wsl, "container": linux and tc.via_container,
     }, indent=2), encoding="utf-8")
     log(f"{tid}: installed at {dest}")
     return dest
@@ -559,7 +572,7 @@ def status() -> list[dict]:
         m = installed(tc.id)
         rows.append({"id": tc.id, "name": tc.name, "kind": tc.kind, "platform": tc.platform, "license": tc.license,
                      "installed": m is not None, "supported": tc.supported, "description": tc.description,
-                     "wsl": tc.via_wsl, "system": tc.system, "command": tc.cmd[0] if tc.cmd else "",
+                     "wsl": tc.via_wsl, "container": tc.via_container, "system": tc.system, "command": tc.cmd[0] if tc.cmd else "",
                      "download": tc.download if windows else "",
                      "pinned": all(p.get("sha256") for p in tc.parts) or bool(tc.commit) or bool(tc.npm)})
     return rows

@@ -205,6 +205,37 @@ jobs:
           path: .ci-artifacts/
           retention-days: 7
 
+  macos:
+    name: Apple Silicon compilers
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: '3.12'
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev
+      - name: Check Apple Silicon and install native toolchains
+        run: |
+          test "$(uname -m)" = arm64
+          for tool in gcc-2.7.2-kmc gcc-2.7.2-psx gcc-2.8.1-psx agbcc luvdis m2c objdiff-cli; do
+            uv run --no-sync decompnet toolchain install "$tool"
+          done
+      - name: Compare Linux outputs and rebuild the GBA demo
+        run: |
+          uv run --no-sync python tools/ci/check_mac_compilers.py
+          uv run --no-sync python projects/zlib-n64/prepare.py
+          uv run --no-sync pytest -ra tests/test_macos.py tests/test_hostenv.py tests/test_toolchains.py tests/test_gba.py
+          mkdir -p projects/demo-rom/build
+          cp src/decompnet/app/static/demo/demo-quest-64.z64 projects/demo-rom/build/
+          uv run --no-sync pytest -ra tests/test_bridge.py tests/test_fork_judge.py tests/test_fork_link.py tests/test_forks.py
+          uv run --no-sync pytest -ra tests/test_period_compilers.py -k 'n64 or m2c'
+
   windows:
     name: Windows host behavior
     runs-on: windows-2025
@@ -275,7 +306,7 @@ jobs:
   required:
     name: CI passed
     if: always()
-    needs: [lint, reformat, types, workflows, test, windows, package]
+    needs: [lint, reformat, types, workflows, test, macos, windows, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -276,7 +276,7 @@ class ViewsMixin:
                                             "flag_evidence": rom.get("flag_evidence") or []} if detected else {}),
             "compiler": {"toolchain": tc.id, "name": SHORT_NAMES.get(tc.id, tc.name), "flags": cfg["compiler"]["flags"],
                          "installed": toolchains.installed(tc.id) is not None, "proprietary": tc.proprietary,
-                         "supported": tc.supported, "system": tc.system, "wsl": tc.via_wsl,
+                         "supported": tc.supported, "system": tc.system, "wsl": tc.via_wsl, "container": tc.via_container,
                          "command": tc.cmd[0] if tc.cmd else "",
                          "download": tc.download if toolchains.current_platform().startswith("windows") else "",
                          "why": None if tc.supported else toolchains.unsupported_cpu()},

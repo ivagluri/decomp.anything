@@ -36,7 +36,7 @@ name = "GCC 2.7.2 (KMC-compatible) + binutils 2.6"
 platform = "N64"
 arch = "mips"
 license = "GPL-2.0"
-source = "decompals/mips-gcc-2.7.2 v0.1, decompals/mips-binutils-2.6 v0.3"
+source = "decompals/mips-gcc-2.7.2 v0.1, decompals/mips-binutils-2.6 v0.3, ianderse arm64 builds on Apple Silicon"
 description = "GCC 2.7.2 built to reproduce the KMC compiler used by many N64 games, with the matching assembler."
 cc = ["{tc}/gcc", "-B{tc}/", "-c"]
 flags = ["-G0", "-mips3", "-mgp32", "-mfp32", "-O2"]
@@ -51,18 +51,26 @@ platforms = ["linux-x86_64"]
 [["gcc-2.7.2-kmc".parts]]
 url = "https://github.com/decompals/mips-gcc-2.7.2/releases/download/v0.1/gcc-2.7.2-mac.tar.gz"
 sha256 = "5923ea59b97d39d65d684a3ef2f25cd1cbcaf2fd0b5cf6a7f1a4804500a770e0"
-platforms = ["macos-x86_64", "macos-arm64"]
+platforms = ["macos-x86_64"]
 [["gcc-2.7.2-kmc".parts]]
 url = "https://github.com/decompals/mips-binutils-2.6/releases/download/v0.3/binutils-2.6-mac.tar.gz"
 sha256 = "ab21ad5908fb7776a4b0c596cc82f216876e3b5d108c7c7c1f33543b3f3fce4c"
-platforms = ["macos-x86_64", "macos-arm64"]
+platforms = ["macos-x86_64"]
+[["gcc-2.7.2-kmc".parts]]
+url = "https://github.com/ianderse/mips-gcc-2.7.2/releases/download/v0.2/gcc-2.7.2-mac-arm64.tar.gz"
+sha256 = "12616c42df5d3a66e7602189f01ab0a07429b9b97ef58a6072699f1733276751"
+platforms = ["macos-arm64"]
+[["gcc-2.7.2-kmc".parts]]
+url = "https://github.com/ianderse/mips-binutils-2.6/releases/download/v0.4/binutils-2.6-mac.tar.gz"
+sha256 = "f219c92664584336648e29a36d4063ba934a25b30d62acc79fda1eb5bee5b0bd"
+platforms = ["macos-arm64"]
 
 ["gcc-2.7.2-psx"]
 name = "GCC 2.7.2 for PlayStation + binutils 2.6"
 platform = "PS1"
 arch = "mipsel"
 license = "GPL-2.0"
-source = "decompals/old-gcc 0.17 (gcc-2.7.2-psx), decompals/mips-binutils-2.6 v0.3"
+source = "decompals/old-gcc 0.17 (gcc-2.7.2-psx), decompals/mips-binutils-2.6 v0.3, ianderse arm64 builds on Apple Silicon"
 description = "GCC 2.7.2 with the PlayStation patches, the C compiler family behind PSY-Q, with the GNU assembler."
 cc = ["{tc}/gcc", "-B{tc}/", "-c", "-Wa,-EL"]
 flags = ["-O2", "-G8"]
@@ -77,18 +85,26 @@ platforms = ["linux-x86_64"]
 [["gcc-2.7.2-psx".parts]]
 url = "https://github.com/decompals/old-gcc/releases/download/0.17/gcc-2.7.2-psx-macos.tar.gz"
 sha256 = "4280894661c9792bc19f5c970c283d35381937fb44e479a91d0c044c95fcd208"
-platforms = ["macos-x86_64", "macos-arm64"]
+platforms = ["macos-x86_64"]
 [["gcc-2.7.2-psx".parts]]
 url = "https://github.com/decompals/mips-binutils-2.6/releases/download/v0.3/binutils-2.6-mac.tar.gz"
 sha256 = "ab21ad5908fb7776a4b0c596cc82f216876e3b5d108c7c7c1f33543b3f3fce4c"
-platforms = ["macos-x86_64", "macos-arm64"]
+platforms = ["macos-x86_64"]
+[["gcc-2.7.2-psx".parts]]
+url = "https://github.com/ianderse/old-gcc/releases/download/0.18/gcc-2.7.2-psx-macos.tar.gz"
+sha256 = "95b1e8b5f43c94476738a2240955832aac9c68f3e40bd77600e35dd624893b8c"
+platforms = ["macos-arm64"]
+[["gcc-2.7.2-psx".parts]]
+url = "https://github.com/ianderse/mips-binutils-2.6/releases/download/v0.4/binutils-2.6-mac.tar.gz"
+sha256 = "f219c92664584336648e29a36d4063ba934a25b30d62acc79fda1eb5bee5b0bd"
+platforms = ["macos-arm64"]
 
 ["gcc-2.8.1-psx"]
 name = "GCC 2.8.1 for PlayStation + binutils 2.6"
 platform = "PS1"
 arch = "mipsel"
 license = "GPL-2.0"
-source = "decompals/old-gcc 0.17 (gcc-2.8.1-psx), decompals/mips-binutils-2.6 v0.3"
+source = "decompals/old-gcc 0.17 (gcc-2.8.1-psx), decompals/mips-binutils-2.6 v0.3, ianderse arm64 builds on Apple Silicon"
 description = "GCC 2.8.1 with the PlayStation patches (later PSY-Q versions), with the GNU assembler."
 cc = ["{tc}/gcc", "-B{tc}/", "-c", "-Wa,-EL"]
 flags = ["-O2", "-G8"]
@@ -103,11 +119,19 @@ platforms = ["linux-x86_64"]
 [["gcc-2.8.1-psx".parts]]
 url = "https://github.com/decompals/old-gcc/releases/download/0.17/gcc-2.8.1-psx-macos.tar.gz"
 sha256 = "bab0c6ea1f394573d5aabbdd7b37e36aceeb83c522141d946a87a9f58c199ea0"
-platforms = ["macos-x86_64", "macos-arm64"]
+platforms = ["macos-x86_64"]
 [["gcc-2.8.1-psx".parts]]
 url = "https://github.com/decompals/mips-binutils-2.6/releases/download/v0.3/binutils-2.6-mac.tar.gz"
 sha256 = "ab21ad5908fb7776a4b0c596cc82f216876e3b5d108c7c7c1f33543b3f3fce4c"
-platforms = ["macos-x86_64", "macos-arm64"]
+platforms = ["macos-x86_64"]
+[["gcc-2.8.1-psx".parts]]
+url = "https://github.com/ianderse/old-gcc/releases/download/0.18/gcc-2.8.1-psx-macos.tar.gz"
+sha256 = "f4a3b9731645a26d97e57fd2b4b3a6be82801da5333773f01093a8550318fbe1"
+platforms = ["macos-arm64"]
+[["gcc-2.8.1-psx".parts]]
+url = "https://github.com/ianderse/mips-binutils-2.6/releases/download/v0.4/binutils-2.6-mac.tar.gz"
+sha256 = "f219c92664584336648e29a36d4063ba934a25b30d62acc79fda1eb5bee5b0bd"
+platforms = ["macos-arm64"]
 
 ["ee-gcc-2.96"]
 name = "EE-GCC 2.96"
@@ -348,7 +372,7 @@ name = "agbcc"
 platform = "GBA"
 arch = "arm"
 license = "GPL-2.0"
-source = "pret/agbcc release"
+source = "pret/agbcc release, Nexhas28 arm64 build on Apple Silicon"
 description = "The GCC 2.95-based compiler behind most Game Boy Advance games, as rebuilt by the pret community."
 cc = ["{tc}/bin/agbcc"]
 flags = ["-mthumb-interwork", "-O2"]
@@ -359,6 +383,10 @@ cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-
 url = "https://github.com/pret/agbcc/releases/download/release/agbcc.tar.gz"
 sha256 = "bcf0197e3e27d8e08506a142e25fa68ea7f6679a98347a6406804eb3f9ff4d29"
 platforms = ["linux-x86_64"]
+[[agbcc.parts]]
+url = "https://raw.githubusercontent.com/Nexhas28/decomp.wtf/884352616c12f9b86bd86c71f166d62ccbb54bdf/macos/toolchains/prebuilt/agbcc-macos-arm64.tar.gz"
+sha256 = "e44334fad0d1d2aee9116189b0a0cc19401766fdb656a4fd1e3c043c9eceaca3"
+platforms = ["macos-arm64"]
 
 [maspsx]
 name = "maspsx"

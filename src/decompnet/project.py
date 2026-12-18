@@ -60,15 +60,16 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
     c = cfg["compiler"]
     ro_paths = [str((root / p).resolve()) for p in c.get("ro_paths", [])]
     runtime32 = None
+    dirs: tuple[Path, ...] = ()
     linux = False
     if "toolchain" in c:
         tc = toolchains.get(c["toolchain"])
-        linux = tc.via_wsl  # Windows: a Linux toolchain, run inside WSL 2
+        linux = tc.via_wsl or tc.via_container
         tc_dir = ""
         if tc.system:  # already on the host (MinGW, cl under wine): nothing to download or mount
             flags = c.get("flags") or tc.flags
         else:
-            if linux and not (ok := wsl.status())[0]:
+            if tc.via_wsl and not (ok := wsl.status())[0]:
                 raise toolchains.ToolchainError(f"{tc.name} runs in WSL 2 on Windows. {ok[1]}")
             dirs = toolchains.runtime_dirs(tc.id)
             tc_dir = wsl.path(dirs[0]) if linux else str(dirs[0])
@@ -109,7 +110,8 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
         ro_paths=tuple(ro_paths),
         include_dirs=tuple(str((root / p).resolve()) for p in c.get("include_dirs", [])),
         runtime32=runtime32,
-        wsl=linux,
+        wsl=bool(tc and tc.via_wsl),
+        container_dirs=tuple(str(d) for d in dirs) if tc and tc.via_container else (),
     )
 
 

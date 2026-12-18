@@ -13,12 +13,13 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import wsl
+from . import linuxbox, wsl
 
 MAX_SOURCE_BYTES = 64 * 1024
 # Per-compile resource caps (address space, CPU seconds, output file size) and a global
@@ -110,6 +111,7 @@ class CompilerConfig:
     include_dirs: tuple[str, ...] = ()  # absolute paths of extra (static) header dirs
     runtime32: str | None = None  # 32-bit x86 C runtime for old i386 compiler binaries (see toolchains)
     wsl: bool = False  # a Linux toolchain on Windows: runs inside WSL 2, `cmd` holds WSL paths (see wsl.py)
+    container_dirs: tuple[str, ...] = ()  # Linux compiler and runtime in a disposable macOS Docker container
 
 
 @dataclass
@@ -122,17 +124,21 @@ class CompileResult:
 
 
 def _sandbox_mode(cfg: CompilerConfig) -> str:
+    if cfg.container_dirs:
+        return "linuxbox"
     if cfg.wsl:
         return "wsl"
     if cfg.sandbox != "auto":
         return cfg.sandbox
+    if sys.platform == "darwin" and cfg.ro_paths:
+        return "macos"
     return "bwrap" if shutil.which("bwrap") else "none"
 
 
 def _root(cfg: CompilerConfig, work: Path) -> str:
     """How the compiler sees the work folder (in WSL it works on a copy, see wsl.run)."""
     mode = _sandbox_mode(cfg)
-    return "/work" if mode in ("bwrap", "docker") else wsl.stage_dir() if mode == "wsl" else str(work)
+    return "/work" if mode in ("bwrap", "docker") else wsl.stage_dir() if mode in ("wsl", "linuxbox") else str(work)
 
 
 def _wrap(cfg: CompilerConfig, work: Path, argv: list[str]) -> list[str]:
@@ -141,6 +147,24 @@ def _wrap(cfg: CompilerConfig, work: Path, argv: list[str]) -> list[str]:
         argv = ["prlimit", *LIMITS, "--", *argv]
     if mode == "none":
         return argv
+    if mode == "macos":
+        # Keep paths out of the profile language. The toolchain can read its installation and
+        # write intermediates in this job only. Include system frameworks and the dynamic loader.
+        profile = """(version 1)
+(deny default)
+(import "system.sb")
+(allow process* file-read-metadata sysctl-read file-map-executable)
+(deny network*)
+(allow file-read* (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/dev")
+                      (subpath "/private/etc") (subpath "/Library/Apple") (subpath (param "WORK")))
+(deny file-write*)
+(allow file-write* (subpath (param "WORK")) (literal "/dev/null"))
+"""
+        cmd = ["/usr/bin/sandbox-exec", "-D", f"WORK={work.resolve()}"]
+        for i, path in enumerate(cfg.ro_paths):
+            cmd += ["-D", f"RO{i}={Path(path).resolve()}"]
+            profile += f'(allow file-read* (subpath (param "RO{i}")))\n'
+        return [*cmd, "-p", profile, "/usr/bin/env", f"TMPDIR={work.resolve()}/", *argv]
     if mode == "docker":
         if not cfg.image:
             raise RuntimeError("sandbox = 'docker' needs compiler.image")
@@ -166,6 +190,8 @@ def _wrap(cfg: CompilerConfig, work: Path, argv: list[str]) -> list[str]:
 
 def _exec(cfg: CompilerConfig, work: Path, argv: list[str], timeout: float, cwd: Path | None = None, **stage):
     """`stage`: in WSL, run on a copy in WSL's own file system (wsl.run's outputs, inputs and stage)."""
+    if cfg.container_dirs:
+        return linuxbox.run(argv, cwd or work, timeout, cfg.container_dirs, **stage)
     if _sandbox_mode(cfg) == "wsl":
         return wsl.run(argv, cwd or work, timeout, **stage)
     # in the work folder, never in the app's own: KMC GCC's assembler (binutils 2.6) can't read its input when the
@@ -197,7 +223,7 @@ def compile_source(cfg: CompilerConfig, context_header: str, source: str, truste
             return CompileResult(False, None, f"rejected: {e}")
 
     cache_key = (
-        tuple(cfg.cmd),
+        tuple(cfg.cmd), _sandbox_mode(cfg), cfg.image, cfg.container_dirs, cfg.ro_paths,
         cfg.include_dirs,
         hashlib.sha256((context_header + "\0" + source).encode()).digest(),
     )
@@ -245,9 +271,11 @@ def compile_source(cfg: CompilerConfig, context_header: str, source: str, truste
         try:
             with _SLOTS:
                 proc = _exec(cfg, work, argv, cfg.timeout,
-                             **({"outputs": ["func.o"], "stage": root} if _sandbox_mode(cfg) == "wsl" else {}))
+                             **({"outputs": ["func.o"], "stage": root} if _sandbox_mode(cfg) in ("wsl", "linuxbox") else {}))
         except subprocess.TimeoutExpired:
             return CompileResult(False, None, f"compiler timed out after {cfg.timeout}s")
+        except (OSError, RuntimeError) as exc:
+            return CompileResult(False, None, f"could not start compiler: {exc}")
         log = (proc.stdout + proc.stderr).replace(root + "/", "")
         if proc.returncode != 0 or not obj.exists():
             res = CompileResult(False, None, log[-4000:] or f"compiler exited with {proc.returncode}")

@@ -164,14 +164,14 @@ def _obj_size(obj: str, sections: str = ".text") -> int:
 def _globals(obj: str) -> set[str]:
     from elftools.elf.elffile import ELFFile
 
-    from .. import elfobj
+    from decompnet import elfobj
 
     with open(ROOT / obj, "rb") as f:
         symtab = elfobj.symbol_table(ELFFile(f))
-    if symtab is None:  # an object with no symbol table declares no globals
-        return set()
-    return {s.name for s in symtab.iter_symbols() if s["st_info"]["bind"] == "STB_GLOBAL"
-            and s["st_shndx"] != "SHN_UNDEF"}
+        if symtab is None:  # an object with no symbol table declares no globals
+            return set()
+        return {s.name for s in symtab.iter_symbols() if s["st_info"]["bind"] == "STB_GLOBAL"
+                and s["st_shndx"] != "SHN_UNDEF"}
 
 
 def layout(pieces: list[dict], c_objs: dict[str, str]) -> list[tuple[int, str, str]]:

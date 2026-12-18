@@ -75,3 +75,17 @@ same tool.
 - Unknowns: say what you could not determine, and why (missing library, indirect call, stripped symbols).
 
 Keep findings factual. Do not guess at a name or behavior you did not observe; say it is a hypothesis.
+
+## Firmware and DOS build evidence
+
+For multi-processor firmware, record each payload's parent, offset, digest and extraction method. Give each
+processor its own memory map. Track load addresses, runtime copies, byte order and instruction mode. Document
+which loader or hardware observation ties a payload to that processor. An FPGA configuration and a program for
+a CPU inside that FPGA can require different tools.
+
+For a DOS MZ program, distinguish the file header, relocation entries, loaded bytes and any trailing overlays
+or debug records. Keep segment and offset pairs alongside file positions. Record the guest clock, source time
+stamps, exact paths, library order and linker options when reproducing a build. Compare the complete output
+against the untouched original before claiming a file match. Record behavioral checks separately.
+
+Adapted from the embedded and DOS investigations in https://github.com/eparadis/decomp.wtf/tree/85356146/skills/investigate-and-reconstruct-binary/references
