@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>decomp.anything</title>
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/assets/app.css?v=9">
+<link rel="stylesheet" href="/assets/app.css?v=10">
 <link rel="stylesheet" href="/assets/console.css?v=5">
 </head>
 <body>
@@ -354,18 +354,18 @@
   <section class="ptab" data-pane="agents">
     <div class="agents-grid">
       <div class="stack-col">
-        <section class="panel">
+        <section class="panel" data-fold="start">
           <header class="panel-head"><h2>Start agents</h2><span class="muted small">They work in parallel; each takes a different function</span></header>
           <div class="launcher" id="launcher"></div>
         </section>
-        <section class="panel">
+        <section class="panel" data-fold="working">
           <header class="panel-head"><h2>Working on this project <span class="muted small" id="spendLine"></span></h2><button class="ghost small-btn" id="stopAll" type="button" hidden>Stop all</button></header>
           <div id="sessions" class="sessions"></div>
           <p class="empty muted small" id="noSessions">No agent is working on this project yet.</p>
         </section>
       </div>
       <div class="stack-col">
-        <section class="panel">
+        <section class="panel" data-fold="instructions">
           <header class="panel-head"><h2>Instructions for agents</h2><span class="muted small" id="instrState"></span></header>
           <div class="pad">
             <p class="muted small">Every agent on this project gets these with its task: what to focus on, what you know about the game, conventions, things to leave alone.</p>
@@ -373,11 +373,11 @@
             <div class="row"><button class="primary small-btn" id="instrSave" type="button">Save instructions</button></div>
           </div>
         </section>
-        <section class="panel">
+        <section class="panel" data-fold="next">
           <header class="panel-head"><h2>Next in line</h2><span class="muted small">★ functions agents take first</span></header>
           <ol class="mini-list" id="prioList"></ol>
         </section>
-        <section class="panel">
+        <section class="panel" data-fold="own">
           <header class="panel-head"><h2>Your own agent</h2></header>
           <div class="pad">
             <p class="muted small">Work with the agent you talk to (Claude Code, Codex, Antigravity CLI…): connect it once, then ask it to work on this game. It shows up here like any other agent.</p>
@@ -658,19 +658,19 @@
 <div class="conn" id="connBanner" role="status" aria-live="polite" hidden></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script src="/assets/sms-profile.js?v=1"></script>
-<script src="/assets/app.js?v=8"></script>
-<script src="/assets/app_home.js?v=8"></script>
-<script src="/assets/app_project.js?v=8"></script>
-<script src="/assets/app_features.js?v=8"></script>
-<script src="/assets/app_sources.js?v=8"></script>
-<script src="/assets/app_team.js?v=8"></script>
-<script src="/assets/app_catalog.js?v=8"></script>
-<script src="/assets/app_map.js?v=8"></script>
-<script src="/assets/app_live.js?v=8"></script>
-<script src="/assets/app_feeds.js?v=8"></script>
-<script src="/assets/app_inspector.js?v=8"></script>
-<script src="/assets/app_functions.js?v=8"></script>
-<script src="/assets/app_settings.js?v=8"></script>
+<script src="/assets/app.js?v=9"></script>
+<script src="/assets/app_home.js?v=9"></script>
+<script src="/assets/app_project.js?v=9"></script>
+<script src="/assets/app_features.js?v=9"></script>
+<script src="/assets/app_sources.js?v=9"></script>
+<script src="/assets/app_team.js?v=9"></script>
+<script src="/assets/app_catalog.js?v=9"></script>
+<script src="/assets/app_map.js?v=9"></script>
+<script src="/assets/app_live.js?v=9"></script>
+<script src="/assets/app_feeds.js?v=9"></script>
+<script src="/assets/app_inspector.js?v=9"></script>
+<script src="/assets/app_functions.js?v=9"></script>
+<script src="/assets/app_settings.js?v=9"></script>
 <script src="/assets/console.js?v=5"></script>
 </body>
 </html>

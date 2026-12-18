@@ -319,3 +319,32 @@ document.addEventListener("click", (e) => {
   if (!$("launchPop").hidden && !e.composedPath().some((el) => el.classList && el.classList.contains("pop-wrap"))) hideLaunch();
 });
 
+/* Panels that fold to their header (the Agents tab's): a chevron before the title, remembered in this browser. */
+function setupFolds() {
+  const folded = new Set(JSON.parse(localStorage.getItem("decomp.folded") || "[]"));
+  document.querySelectorAll(".panel[data-fold]").forEach((panel) => {
+    const key = panel.dataset.fold, h2 = panel.querySelector(":scope > .panel-head h2");
+    if (!h2 || h2.querySelector(".fold")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "fold";
+    const show = (isFolded) => {
+      panel.classList.toggle("folded", isFolded);
+      btn.setAttribute("aria-expanded", String(!isFolded));
+      btn.setAttribute("aria-label", (isFolded ? "Show " : "Hide ") + h2.textContent.trim());
+    };
+    const toggle = () => {
+      const now = !panel.classList.contains("folded");
+      if (now) folded.add(key); else folded.delete(key);
+      localStorage.setItem("decomp.folded", JSON.stringify([...folded]));
+      show(now);
+    };
+    btn.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.7 2.7 4.6 3.8 8.8 8l-4.2 4.2 1.1 1.1L11 8z"/></svg>`;
+    btn.onclick = (e) => { e.stopPropagation(); toggle(); };
+    h2.prepend(btn);
+    h2.classList.add("foldable");
+    h2.onclick = (e) => { if (!e.target.closest("button, a, input, select")) toggle(); };
+    show(folded.has(key));
+  });
+}
+setupFolds();
