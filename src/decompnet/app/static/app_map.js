@@ -135,7 +135,7 @@ $("map").addEventListener("mousemove", (ev) => {
   const f = S.map[i];
   const analysis = S.ov && S.ov.kind === "analysis";
   const p = pctOf(f.best, f.insns);
-  const status = f.status === "matched" ? `${analysis ? "analyzed" : "matched"}${f.matched_by ? " by " + esc(f.matched_by) : ""}` : f.status === "working" ? `${esc(f.agent)} is on it` : f.best != null ? `best ${pctText(p)}` : "not started";
+  const status = f.status === "matched" ? `${analysis ? "analyzed" : "matched"}${f.matched_by ? " by " + esc(agentName(f.matched_by)) : ""}` : f.status === "working" ? `${esc(agentName(f.agent))} is on it` : f.best != null ? `best ${pctText(p)}` : "not started";
   const where = S.ov && S.ov.kind === "fork" ? esc(f.unit || "") : analysis && !f.vram ? "task" : hex8(f.vram);
   const measure = analysis ? (f.size ? bytes(f.size) : "task") : `${f.insns} instructions`;
   tip.innerHTML = `<b>${esc(f.name)}</b><br>${where} · ${measure}<br>${status}`;

@@ -224,7 +224,7 @@ async function refreshFn(first) {
     $("fnXref").innerHTML = xr.join("");
     $("fnXref").querySelectorAll(".fn").forEach((x) => { x.onclick = () => openFn(x.dataset.fn.split("+")[0]); });
     renderPrefill(d);
-    $("fnNotes").innerHTML = d.notes.length ? `<p class="col-title">Notes from agents</p>` + d.notes.map((n) => `<div class="note"><small>${esc(n.agent)} · ${clock(n.created_at)}</small>${esc(n.text)}</div>`).join("") : "";
+    $("fnNotes").innerHTML = d.notes.length ? `<p class="col-title">Notes from agents</p>` + d.notes.map((n) => `<div class="note"><small>${esc(agentName(n.agent))} · ${clock(n.created_at)}</small>${esc(n.text)}</div>`).join("") : "";
     const tab = S.ftab || (d.status === "matched" || d.status === "documented" || !d.scores.length ? "code" : "diff");
     showFnTab(tab);
   } catch (e) {

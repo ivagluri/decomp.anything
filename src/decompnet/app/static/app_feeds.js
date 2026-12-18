@@ -1,12 +1,20 @@
 /* ------------------------------------------------------------------ feeds */
 function fnLink(name) { return `<span class="fn" data-fn="${esc(name)}">${esc(name)}</span>`; }
-/* Who did it: the model that did it ("deepseek-chat"), not the session id the store keeps ("api-1"). A CLI session
-   with no model picked is named by its app instead, and the id stays a tooltip so two sessions stay apart. */
+/* Who did it: a helper by its name in the Agents tab ("linuxbox #2", "Claude Code #3"), not the session id the store
+   keeps ("api-3"), with the id and model as a tooltip. An agent with no helper session here (one you connected
+   yourself, autopilot, the permuter) keeps its own name. */
+function agentName(agent) {
+  const s = agent && (S.sessions || []).find((x) => x.agent === agent);
+  return s && s.label ? s.label : agent || "";
+}
+function agentTitle(agent) {
+  const s = agent && (S.sessions || []).find((x) => x.agent === agent);
+  return s ? [agent, s.model].filter(Boolean).join(" · ") : "";
+}
 function whoHtml(agent) {
   if (!agent) return "";
-  const s = (S.sessions || []).find((x) => x.agent === agent);
-  const label = s ? s.model || s.label : "";
-  return label && label !== agent ? `<span class="who" title="${esc(agent)}">${esc(label)}</span>` : `<span class="who">${esc(agent)}</span>`;
+  const title = agentTitle(agent);
+  return `<span class="who"${title ? ` title="${esc(title)}"` : ""}>${esc(agentName(agent))}</span>`;
 }
 function eventHtml(ev) {
   const who = whoHtml(ev.agent);

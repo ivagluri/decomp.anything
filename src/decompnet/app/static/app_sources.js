@@ -573,12 +573,12 @@ function renderOverview() {
     $("paceSub").textContent = analysis
       ? `${ph[23]} analyzed in the last hour · ${plural(st.compiles_last_hour, "note")}`
       : `matched in the last hour · ${plural(st.compiles_last_hour, "compile")}` + (last3 > 0 && togo > 0 ? ` · ≈ ${duration(togo / last3)} to go at this pace` : "");
-    $("board").innerHTML = st.agents.length ? st.agents.slice(0, 8).map((r) => `<li><span class="who">${esc(r.agent)}</span><span class="grow"></span>
+    $("board").innerHTML = st.agents.length ? st.agents.slice(0, 8).map((r) => `<li>${whoHtml(r.agent)}<span class="grow"></span>
         <span class="mono small">${r.matched ? `<b class="ok">${r.matched.toLocaleString()}</b> ${label} · ` : ""}${plural(r.compiles, analysis ? "note" : "compile")}</span></li>`).join("")
       : `<li class="muted small">Nobody yet. ${analysis ? "Findings" : "Matches"} by agents, the autopilot and you show up here.</li>`;
   }
   const recent = S.map.filter((f) => f.status === "matched" && f.matched_at).sort((a, b) => b.matched_at - a.matched_at).slice(0, 8);
-  $("recentMatches").innerHTML = recent.length ? recent.map((f) => `<li><span class="ok">✓</span>${fnLink(f.name)}<span class="grow"></span><span class="muted small">${esc(f.matched_by || "")} · ${esc(since(f.matched_at))}</span></li>`).join("")
+  $("recentMatches").innerHTML = recent.length ? recent.map((f) => `<li><span class="ok">✓</span>${fnLink(f.name)}<span class="grow"></span><span class="muted small">${f.matched_by ? whoHtml(f.matched_by) + " · " : ""}${esc(since(f.matched_at))}</span></li>`).join("")
     : `<li class="muted small">${analysis ? "No work item analyzed yet." : "No matches yet."}</li>`;
   $("recentMatches").querySelectorAll(".fn").forEach((x) => { x.onclick = () => openFn(x.dataset.fn); });
   renderRea(analysis);
