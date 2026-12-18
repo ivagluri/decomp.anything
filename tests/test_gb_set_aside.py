@@ -116,3 +116,30 @@ def test_the_overview_counts_what_is_set_aside_apart(game):
     statuses = [r["status"] for r in net.function_map("game")]  # the page counts "N assembly" from these
     assert statuses.count("asm") == 3
     assert ov["functions"] - statuses.count("asm") == 3 and ov["matched"] == 1  # 3 to match in C, 1 of them done
+
+
+def test_a_function_cut_inside_its_last_instruction_is_not_a_routine(tmp_path):
+    """On a real cartridge the split started a function at 0x0001, inside the `jp` at 0x0000: the one at 0x0000 is
+    only an opcode. It is set aside for C, and the assembly track doesn't hand it out either."""
+    from decompnet.rom import sm83
+
+    assert sm83.cut_short(b"\xc3") and sm83.cut_short(b"\x3e\x07\xc3\x00") and not sm83.cut_short(b"\xc3\x00\x01")
+    assert not sm83.cut_short(b"\xcb\x37\xc9") and sm83.cut_short(b"\xcb")
+    net = RomNetwork(tmp_path / "d.db", tmp_path)
+    cfg = {"kind": "rom", "platform": "gb", "arch": "sm83", "rom": {"size": 0x8000, "file": "rom.gb"},
+           "compiler": {"toolchain": "gbdk-2020", "flags": []}}
+    with net.store.tx() as db:
+        pid = db.execute("INSERT INTO projects(slug,name,description,arch,big_endian,root,config) VALUES(?,?,?,?,?,?,?)",
+                         ("cut", "CUT", "", "sm83", 0, str(tmp_path), json.dumps(cfg))).lastrowid
+        db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,unit,vram,rom_offset,status) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (pid, "RST_00", 1, 1, b"\xc3", "[]", "", "bank000", 0, 0, "open"))
+        db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,unit,vram,rom_offset,status) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (pid, "Call_000_0001", 6, 4, bytes.fromhex("a90004119118"), "[]", "",
+                                                     "bank000", 1, 1, "open"))
+    proj = net.project_row("cut")
+    net.twins.set_aside_asm(proj)
+    for name, why in (("RST_00", "last instruction"), ("Call_000_0001", "starts inside")):
+        fn = _fn(net, name)
+        assert fn["status"] == "asm" and why in json.loads(fn["meta"])["asm_code"], name
+        assert not net.asm_track(fn)
+    assert net.mapped(proj)["to_document"] == 0

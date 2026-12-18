@@ -31,7 +31,9 @@ from .. import elfobj
 from ..elfobj import _MASKS, Reloc, mask_relocs
 from ..handwritten import mips_reason, ppc_reason, sm83_reason, sm83_routine
 from ..network import NetworkError
+from ..rom import sm83
 from ..rom.gb_mgbdis import MAX_FUNCTION
+from .asmtrack import CUT_SHORT, STARTS_INSIDE
 
 log = logging.getLogger("decomp.wtf")
 IDENT = re.compile(r"^[A-Za-z_]\w*$")
@@ -402,6 +404,15 @@ class Twins:
             return 0
         platform, big = self.net.cfg(proj).get("platform", ""), bool(proj["big_endian"])
         marks, trims = [], []
+        inside: set[int] = set()  # Game Boy: functions that start inside the previous one's last instruction
+        if arch == "sm83":
+            prev = None
+            for r in self.net.store.all("SELECT rom_offset, size, target FROM functions WHERE project_id=? AND "
+                                        "rom_offset IS NOT NULL ORDER BY rom_offset", proj["id"]):
+                if prev is not None and prev["rom_offset"] + (prev["size"] or 0) == r["rom_offset"] \
+                        and sm83.cut_short(bytes(prev["target"] or b"")):
+                    inside.add(r["rom_offset"])
+                prev = r
         for r in self.net.store.all("SELECT id, name, target, meta, vram, size, rom_offset FROM functions "
                                     "WHERE project_id=? AND status='open'", proj["id"]):
             if json.loads(r["meta"] or "{}").get("for_agents"):
@@ -411,7 +422,12 @@ class Twins:
                    else mips_reason(code, big, platform))
             if why and arch == "sm83" and (n := sm83_routine(code, r["vram"] or 0)):
                 trims.append((r, n))  # the routine at its start is one SDCC could write: the function is that
-            elif why:
+                continue
+            if arch == "sm83" and r["rom_offset"] in inside:
+                why = STARTS_INSIDE  # (another routine's operands, read as instructions: no routine at all)
+            elif arch == "sm83" and sm83.cut_short(code):
+                why = CUT_SHORT  # (a piece of a routine: not one for the assembly track either)
+            if why:
                 marks.append((json.dumps({**json.loads(r["meta"] or "{}"), "asm_code": why}), r["id"]))
         if trims:
             self._trim_sm83(proj, trims)

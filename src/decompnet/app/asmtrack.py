@@ -23,7 +23,10 @@ from ..network import Agent, NetworkError
 ASM_ARCHS = ("sm83",)
 GIVEN_UP = 6  # released this many times: handed out after everything else
 # set aside, but not code: padding, what the split ran on into, bytes that decode to nothing, data SDCC never writes
-NOT_CODE = ("padding", "the split ran", "bytes that are no instruction", "which SDCC never writes: data")
+NOT_CODE = ("padding", "the split ran", "bytes that are no instruction", "which SDCC never writes: data", "split boundary")
+# a function whose last instruction the next function starts inside: neither C nor a documented routine rebuilds it
+CUT_SHORT = "split boundary: the next function starts inside its last instruction, so this is part of a routine"
+STARTS_INSIDE = "split boundary: it starts inside the previous function's last instruction, so its bytes are operands"
 
 
 def set_aside_reason(meta: str | None) -> str:

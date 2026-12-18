@@ -157,6 +157,24 @@ def length(data: bytes, addr: int = 0) -> int:
     return decode(data, addr)[1]
 
 
+def cut_short(code: bytes) -> bool:
+    """Whether the bytes end inside an instruction: its opcode is there but not all of its operands, so whatever
+    starts next begins inside it (a split boundary, not the end of a routine). decode() can't say, because it
+    reads a truncated instruction as a `db`."""
+    pos = 0
+    while pos < len(code):
+        op = code[pos]
+        if op == 0xCB:
+            n = 2
+        else:
+            _, fmt, n = _BASE[op]
+            n = 1 if fmt == "{raw}" else n
+        if pos + n > len(code):
+            return True
+        pos += n
+    return False
+
+
 def text_at(data: bytes, addr: int) -> str:
     return decode(data, addr)[0]
 
