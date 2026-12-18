@@ -141,7 +141,7 @@ def build_objects() -> tuple[list[dict], dict[str, str]]:
         src = c_source(fn)
         if not src:
             continue
-        cfg = compiler_config(ROOT, {"compiler": B["compiler"]}, fn.get("unit"))
+        cfg = compiler_config(ROOT, {"compiler": B["compiler"]}, fn.get("unit"), fn["name"])
         obj = f"build/{Path(src).with_suffix('.o').as_posix()}"
         (ROOT / obj).parent.mkdir(parents=True, exist_ok=True)
         argv = [a.replace("{src}", src).replace("{obj}", obj).replace("{include}", "include") for a in cfg.cmd]
@@ -271,7 +271,7 @@ def check(name: str) -> bool:
     def read(addr: int, n: int) -> bytes | None:
         return image[addr - base:addr - base + n] if base <= addr and addr + n <= base + len(image) else None
 
-    cfg = compiler_config(ROOT, {"compiler": B["compiler"]}, fn.get("unit"))
+    cfg = compiler_config(ROOT, {"compiler": B["compiler"]}, fn.get("unit"), fn["name"])
     text = (ROOT / src).read_text(encoding="utf-8")
     m = re.match(r'\s*#include "([^"]+)"\s*\n', text)
     header = (ROOT / "include" / m.group(1)).read_text(encoding="utf-8") if m else ""

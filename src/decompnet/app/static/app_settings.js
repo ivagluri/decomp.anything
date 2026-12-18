@@ -135,9 +135,28 @@ function fillCompilerSettings() {
   $("setAspsx").value = override.aspsx ?? c.aspsx ?? "";
   $("compilerProbePanel").hidden = S.ov.platform !== "psx";
   showCompilerProbe(c.probe);
+  $("psyqPanel").hidden = S.ov.platform !== "psx";
+  showPsyqLibraries(c.libraries);
+  $("psxDebugPanel").hidden = S.ov.platform !== "psx";
+  $("smallDataPanel").hidden = S.ov.platform !== "psx";
+  showSmallData(c.small_data);
   $("setUnitReset").hidden = !unit;
 }
 $("setCompilerUnit").onchange = fillCompilerSettings;
+function showSmallData(report) {
+  const box = $("smallDataResult");
+  if (!report) { box.innerHTML = ""; return; }
+  const unit = $("setCompilerUnit").value || report.default_unit, row = report.units[unit];
+  box.innerHTML = `<p class="muted small">GP base: ${report.gp_known ? hex8(report.gp) : "unused or unresolved"} · ${esc(report.gp_source || "")}. ${esc(report.note)}</p>`
+    + (row ? `<p class="muted small">${esc(unit)}: ${row.gp_accesses} GP-relative accesses (${row.resolved_accesses} resolved). Active -G${row.active_threshold ?? "?"}; layout trial values ${row.layout_candidates.join(", ") || "not established"}. ${esc(row.note)}</p>`
+      + (row.objects.length ? `<table class="small"><thead><tr><th>Symbol</th><th>Estimated extent</th><th>GP accesses</th></tr></thead><tbody>${row.objects.slice(0, 20).map((o) => `<tr><td>${esc(o.name)}</td><td>${o.estimated_size} bytes</td><td>${o.accesses}</td></tr>`).join("")}</tbody></table>` : "") : "");
+}
+$("smallDataInspect").onclick = async () => {
+  try {
+    S.ov.compiler.small_data = await api("/api/compiler/small-data", { method: "POST", body: { slug: S.slug } });
+    showSmallData(S.ov.compiler.small_data);
+  } catch (e) { toast(esc(e.message), "err"); }
+};
 function showCompilerProbe(probe) {
   const box = $("compilerProbeResult");
   if (!probe) { box.innerHTML = ""; return; }
@@ -154,6 +173,33 @@ $("compilerProbe").onclick = async () => {
     S.ov.compiler.probe = result;
     showCompilerProbe(result);
   } catch (e) { toast(esc(e.message), "err"); } finally { btn.disabled = false; }
+};
+function showPsyqLibraries(report) {
+  const box = $("psyqResult");
+  if (!report) { box.innerHTML = ""; return; }
+  box.innerHTML = `<p class="muted small">${report.signatures} usable signatures · ${report.weak_signatures_skipped} weak signatures skipped · ${report.label_count} labels · ${report.conflict_count} conflicts · ${report.applied} functions recognized${report.truncated ? " · incomplete scan; nothing applied" : ""}</p><p class="muted small">SDK candidates: ${esc((report.best_sdk_versions || []).join(", ") || "none")}. ${esc(report.note)}</p>`
+    + (report.hits.length ? `<table class="small"><thead><tr><th>Unit</th><th>Address</th><th>Library symbol</th><th>SDK</th></tr></thead><tbody>${report.hits.slice(0, 100).map((h) => `<tr><td>${esc(h.unit)}</td><td>${hex8(h.address)}</td><td>${esc(h.name)}</td><td>${esc(h.versions.join(", "))}</td></tr>`).join("")}</tbody></table>` : "");
+}
+async function scanPsyqLibraries(apply, files) {
+  $("psyqScan").disabled = true; $("psyqApply").disabled = true;
+  $("psyqLog").hidden = false;
+  try {
+    const { job } = await api("/api/libraries/psyq", { method: "POST", body: { slug: S.slug, files, apply, unit: $("setCompilerUnit").value || null } });
+    const result = await followJob(job, $("psyqLog"));
+    S.ov.compiler.libraries = result;
+    showPsyqLibraries(result);
+    if (apply) poll(false);
+  } catch (e) { toast(esc(e.message), "err"); } finally { $("psyqScan").disabled = false; $("psyqApply").disabled = false; }
+}
+$("psyqScan").onclick = () => scanPsyqLibraries(false);
+$("psyqApply").onclick = () => scanPsyqLibraries(true);
+$("psyqFiles").onchange = async () => {
+  const files = Array.from($("psyqFiles").files);
+  $("psyqFiles").value = "";
+  if (!files.length) return;
+  if (files.length > 64 || files.reduce((n, f) => n + f.size, 0) > 50 * 1024 * 1024) { toast("Choose at most 64 files, up to 50 MiB total.", "err"); return; }
+  const version = $("psyqVersion").value.trim() || "unknown";
+  await scanPsyqLibraries(false, await Promise.all(files.map(async (f) => ({ version, text: await f.text() }))));
 };
 $("setUnitReset").onclick = async () => {
   try {
@@ -630,3 +676,20 @@ applyTheme(savedTheme());  // the saved choice survives a reload (it used to app
 route();
 setTimeout(() => checkUpdate(false, true), 4000);
 setInterval(() => checkUpdate(false, true), 10 * 60 * 1000);
+
+async function importPsxDebug(apply) {
+  const files = Array.from($("psxDebugFiles").files);
+  if (!files.length || files.length > 64 || files.reduce((n, f) => n + f.size, 0) > 64 * 1024 * 1024) { toast("Choose 1–64 debug files, up to 64 MiB total.", "err"); return; }
+  $("psxDebugPreview").disabled = true; $("psxDebugApply").disabled = true;
+  try {
+    const encoded = await Promise.all(files.map((f) => new Promise((resolve, reject) => {
+      const r = new FileReader(); r.onload = () => resolve({ name: f.name, data: r.result.split(",")[1] }); r.onerror = reject; r.readAsDataURL(f);
+    })));
+    const { job } = await api("/api/debug/psx", { method: "POST", body: { slug: S.slug, files: encoded, apply, unit: $("setCompilerUnit").value || null } });
+    const result = await followJob(job, $("psxDebugResult"));
+    $("psxDebugResult").textContent = JSON.stringify(result, null, 2);
+    if (apply) poll(false);
+  } catch (e) { toast(esc(e.message), "err"); } finally { $("psxDebugPreview").disabled = false; $("psxDebugApply").disabled = false; }
+}
+$("psxDebugPreview").onclick = () => importPsxDebug(false);
+$("psxDebugApply").onclick = () => importPsxDebug(true);

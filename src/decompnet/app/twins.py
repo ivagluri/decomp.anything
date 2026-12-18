@@ -406,7 +406,24 @@ class Twins:
         arch = proj["arch"] or "mips"
         if arch not in ("mips", "sm83", "mos6502", "z80"):
             return 0
-        platform, big = self.net.cfg(proj).get("platform", ""), bool(proj["big_endian"])
+        from ..psx_gte import enabled
+
+        cfg = self.net.cfg(proj)
+        platform, big = cfg.get("platform", ""), bool(proj["big_endian"])
+        bios_aside = 0
+        if platform == "psx":
+            bios_aside = self.net.identify_psx_bios(proj["slug"])["set_aside"]
+
+            for r in self.net.store.all("SELECT * FROM functions WHERE project_id=? AND status='asm' "
+                                        "AND json_extract(meta,'$.asm_code') LIKE 'uses the GTE%'", proj["id"]):
+                meta = json.loads(r["meta"] or "{}")
+                if meta.get("review") or meta.get("kind") == "library" or not enabled(cfg, r["unit"], r["name"]):
+                    continue
+                if mips_reason(r["target"] or b"", big, platform, allow_gte=True) is None:
+                    meta.pop("asm_code", None)
+                    with self.net.store.tx() as db:
+                        db.execute("UPDATE functions SET status='open', meta=? WHERE id=? AND status='asm'",
+                                   (json.dumps(meta), r["id"]))
         marks, trims = [], []
         inside: set[int] = set()  # Game Boy: functions that start inside the previous one's last instruction
         if arch == "sm83":
@@ -417,7 +434,7 @@ class Twins:
                         and sm83.cut_short(bytes(prev["target"] or b"")):
                     inside.add(r["rom_offset"])
                 prev = r
-        for r in self.net.store.all("SELECT id, name, target, meta, vram, size, rom_offset FROM functions "
+        for r in self.net.store.all("SELECT id, name, target, meta, vram, size, rom_offset, unit FROM functions "
                                     "WHERE project_id=? AND status='open'", proj["id"]):
             if json.loads(r["meta"] or "{}").get("for_agents"):
                 continue  # a person gave it back to agents: no rule takes it again
@@ -425,7 +442,8 @@ class Twins:
             why = (sm83_reason(code, r["vram"] or 0, capped=(r["size"] or 0) >= MAX_FUNCTION) if arch == "sm83"
                    else mos6502_reason(code, r["vram"] or 0, capped=(r["size"] or 0) >= nes.MAX_FUNCTION)
                    if arch == "mos6502" else z80_reason(code, r["vram"] or 0, capped=(r["size"] or 0) >= sms.MAX_FUNCTION)
-                   if arch == "z80" else mips_reason(code, big, platform))
+                   if arch == "z80" else mips_reason(code, big, platform,
+                                                     allow_gte=platform == "psx" and enabled(cfg, r["unit"], r["name"])))
             if why and arch == "sm83" and (n := sm83_routine(code, r["vram"] or 0)):
                 trims.append((r, n))  # the routine at its start is one SDCC could write: the function is that
                 continue
@@ -440,7 +458,7 @@ class Twins:
         if marks:
             with self.net.store.tx() as db:
                 db.executemany("UPDATE functions SET status='asm', meta=? WHERE id=? AND status='open'", marks)
-        return len(marks)
+        return len(marks) + bios_aside
 
     def _trim_sm83(self, proj, trims: list) -> None:
         """Game Boy functions the split ran on past their routine's end (into padding, data, or code with no entry

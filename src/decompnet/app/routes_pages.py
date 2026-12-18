@@ -183,6 +183,10 @@ def register(ctx: ServerContext) -> None:
             return bad
         q = request.query_params
         toolchain = q.get("toolchain") or None
+        try:
+            cue_track = int(q["cue_track"]) if q.get("cue_track") else None
+        except ValueError:
+            return fail(ValueError("cue_track must be a track number"))
         app_dir = False
         if q.get("demo") == "1":
             game: bytes | Path | None = _static("demo/demo-quest-64.z64")
@@ -235,7 +239,7 @@ def register(ctx: ServerContext) -> None:
                     slug = net.import_analysis(game, tool="analyze_javascript_application", confirmed=True, log=log)
                 else:
                     try:
-                        slug = net.import_rom(game, toolchain=toolchain, confirmed=True, name=name, log=log)
+                        slug = net.import_rom(game, toolchain=toolchain, confirmed=True, name=name, log=log, cue_track=cue_track)
                     except RomError as e:
                         if not isinstance(game, Path) or not _analyze_instead(e):
                             raise

@@ -87,12 +87,14 @@ COMPILERS = {
     "gcc-2.7.2-psx": "PlayStation games (PSY-Q era GCC)",
     "gcc-2.8.1-psx": "later PlayStation games",
     "ee-gcc-2.96": "PlayStation 2 games (Sony's EE GCC)",
+    "mwcc-ps2": "PlayStation 2 games built with CodeWarrior (proprietary)",
     "agbcc": "Game Boy Advance games (pret's agbcc, GCC 2.95)",
 }
 
 SHORT_NAMES = {"gcc-2.7.2-kmc": "KMC GCC 2.7.2", "ido-7.1": "IDO 7.1", "ido-5.3": "IDO 5.3",
                "gcc-2.7.2-psx": "GCC 2.7.2 (PS1)", "gcc-2.8.1-psx": "GCC 2.8.1 (PS1)", "ee-gcc-2.96": "EE-GCC 2.96",
-               "agbcc": "agbcc", "mingw-x86_64": "MinGW-w64 GCC (x86-64)", "mingw-x86": "MinGW-w64 GCC (x86)",
+               "mwcc-ps2": "MWCC PS2 3.0.1 b198", "agbcc": "agbcc",
+               "mingw-x86_64": "MinGW-w64 GCC (x86-64)", "mingw-x86": "MinGW-w64 GCC (x86)",
                "mingwxx-x86_64": "MinGW-w64 G++ (x86-64)", "mingwxx-x86": "MinGW-w64 G++ (x86)",
                "clang-cl-x86_64": "clang-cl (x86-64)", "clang-cl-x86": "clang-cl (x86)",
                "clang-clxx-x86_64": "clang-cl (x86-64, C++)", "clang-clxx-x86": "clang-cl (x86, C++)",
@@ -151,7 +153,7 @@ BATCH_INSNS = 64
 
 PS1_COMPILERS = [tc.id for tc in toolchains.registry().values() if tc.platform == "PS1"]
 PLATFORM_COMPILERS = {"n64": ["gcc-2.7.2-kmc", "ido-7.1", "ido-5.3"], "psx": PS1_COMPILERS,
-                      "ps2": ["ee-gcc-2.96"], "gba": ["agbcc"], "gb": ["gbdk-2020"], "gbc": ["gbdk-2020"],
+                      "ps2": ["ee-gcc-2.96", "mwcc-ps2"], "gba": ["agbcc"], "gb": ["gbdk-2020"], "gbc": ["gbdk-2020"],
                       "nes": ["gbdk-2020"], "sms": ["gbdk-2020"], "gg": ["gbdk-2020"],
                       "windows": ["mingw-x86_64", "mingw-x86", "mingwxx-x86_64", "mingwxx-x86",
                                   "clang-cl-x86_64", "clang-cl-x86", "clang-clxx-x86_64", "clang-clxx-x86",
@@ -162,10 +164,15 @@ def _linux_flags(flags: list[str], pie: bool) -> list[str]:
     """A Linux toolchain's flags for this program: position-independent programs are compiled -fPIE."""
     return [f for f in flags if f not in ("-fno-pic", "-fno-pie")] + ["-fPIE"] if pie else list(flags)
 
-GP_NOTE = """
+LEGACY_GP_NOTE = """
 /* This game keeps small globals (8 bytes or less) in $gp-relative small data. Declare those here WITHOUT
  * `extern` (for example `s32 D_8001B278;`): then the compiler reads them through $gp, like the game does.
  * With `extern`, it builds the full address instead and the function can't match. */
+"""
+GP_NOTE = """
+/* Small globals can use $gp-relative small data; the function brief shows this unit's -G threshold.
+ * Declare GP-relative globals here WITHOUT `extern` (for example `s32 D_8001B278;`), so GCC knows their sizes.
+ * Compiler flags, declarations and storage sections all affect whether an access uses $gp. */
 """
 
 BASE_HEADER = """/* context.h for {title}: shared by every function. Agents grow it with edit_context:

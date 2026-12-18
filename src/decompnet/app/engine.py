@@ -50,6 +50,8 @@ from .intake import IntakeMixin
 from .platform import (
     BASE_HEADER,
     COMPILERS,
+    GP_NOTE,
+    LEGACY_GP_NOTE,
     MW_VERSIONS,
     PLATFORM_STATUS,
     SHORT_NAMES,
@@ -210,12 +212,13 @@ class RomNetwork(
             key = (project_id, tuple(sorted(units)))
             if key not in self._syms:
                 owners = cfg["mapping"]["symbol_units"]
-                rows = self.store.all("SELECT name,address,size,kind FROM symbols WHERE project_id=?", project_id)
+                rows = self.store.all("SELECT name,address,size,kind FROM symbols WHERE project_id=? ORDER BY kind='alias' DESC",
+                                      project_id)
                 self._syms[key] = SymbolTable([Symbol(r["name"], r["address"], r["size"], r["kind"])
                                                for r in rows if owners.get(r["name"]) in units])
             return self._syms[key]
         if project_id not in self._syms:
-            rows = self.store.all("SELECT name, address, size, kind FROM symbols WHERE project_id=?", project_id)
+            rows = self.store.all("SELECT name, address, size, kind FROM symbols WHERE project_id=? ORDER BY kind='alias' DESC", project_id)
             self._syms[project_id] = SymbolTable([Symbol(r["name"], r["address"], r["size"], r["kind"]) for r in rows])
         return self._syms[project_id]
 
@@ -261,6 +264,17 @@ class RomNetwork(
         try:
             return super()._function(name, project)
         except NetworkError as e:
+            if name and project:
+                aliases = self.store.all(
+                    "SELECT f.* FROM functions f JOIN projects p ON p.id=f.project_id "
+                    "JOIN symbols s ON s.project_id=f.project_id AND s.address=f.vram "
+                    "WHERE p.slug=? AND s.name=? AND s.kind='alias' "
+                    "AND ((json_extract(f.meta,'$.debug.unit')=f.unit AND json_extract(f.meta,'$.debug.name')=s.name) "
+                    "OR (json_extract(f.meta,'$.bios.unit')=f.unit AND "
+                    "s.name IN (json_extract(f.meta,'$.bios.alias'),json_extract(f.meta,'$.bios.original_name'))))",
+                    project, name)
+                if len(aliases) == 1:
+                    return aliases[0]
             rows = self._loose_functions(name, project) if name else []
             if len(rows) == 1:
                 return rows[0]
@@ -499,7 +513,7 @@ class RomNetwork(
             return self._rea_seed(fn, proj)
         if fn["seed"] is not None or not seeds.available():
             return fn["seed"]
-        tc = compiler_settings(self.cfg(proj), fn["unit"])["toolchain"]
+        tc = compiler_settings(self.cfg(proj), fn["unit"], fn["name"])["toolchain"]
         asm = self._asm_text(fn, proj)
         data_asm = None
         if "jtbl_" in fn["asm"]:
@@ -530,7 +544,26 @@ class RomNetwork(
 
     def get_context(self, project: str | None, function: str | None = None) -> str:
         self._rom_only(project, "get_context")
+        if function:
+            fn = self._function(function, project)
+            proj = self.store.must_one("SELECT * FROM projects WHERE id=?", fn["project_id"])
+        else:
+            proj = self._project(project)
+        if self.cfg(proj).get("platform") == "psx" and self._link(proj["slug"]) is None:
+            with self.store.tx() as db:
+                self._refresh_gp_guidance(db, proj["id"])
         return super().get_context(project, function)
+
+    def _refresh_gp_guidance(self, db, project_id: int) -> None:
+        """Replace only our old generated comment, preserving its line count and every C token."""
+        rows = db.execute("SELECT * FROM context_versions c WHERE project_id=? AND version=(SELECT MAX(version) "
+                          "FROM context_versions WHERE project_id=c.project_id AND unit=c.unit)", (project_id,)).fetchall()
+        for row in rows:
+            if LEGACY_GP_NOTE in row["header"]:
+                version = self._next_version(db, project_id)
+                db.execute("INSERT INTO context_versions(project_id,version,header,agent_id,message,created_at,unit) "
+                           "VALUES(?,?,?,NULL,?,?,?)", (project_id, version, row["header"].replace(LEGACY_GP_NOTE, GP_NOTE),
+                                                     "update small-data guidance", time.time(), row["unit"]))
 
     def _brief(self, fn, agent, header):
         if self.cfg(self.store.one("SELECT config FROM projects WHERE id=?", fn["project_id"])).get("kind") == "fork":
@@ -592,6 +625,30 @@ class RomNetwork(
         if facts := self.intake_line(proj["slug"]):
             lines += [facts, ""]
         lines += ["### Where it lives", f"address 0x{fn['vram']:08X}, ROM offset 0x{fn['rom_offset']:X}, segment {fn['unit']}"]
+        if self.cfg(proj).get("platform") == "psx":
+            from ..psx_gte import count, enabled
+            from ..rom import psx_traits
+
+            n = count(fn["target"] or b"")
+            tables = []
+            for _, _, address in json.loads(fn["relocs"] or "[]"):
+                name, _ = syms.name_at(address)
+                symbol = syms.by_name.get(name)
+                if symbol and (symbol.kind == "jtbl" or name.startswith("jtbl_")):
+                    tables.append(name)
+            lines += psx_traits.brief(psx_traits.analyze(fn["target"] or b"", tables))
+            debug = json.loads(fn["meta"] or "{}").get("debug")
+            bios = json.loads(fn["meta"] or "{}").get("bios")
+            if bios:
+                lines += ["", f"BIOS dispatch: {bios['name']}. {bios['note']}"]
+            if debug:
+                details = debug.get("details", {})
+                lines += ["", "Debug evidence (verify types before editing context): " + json.dumps(
+                    {k: v for k, v in debug.items() if k != "details"}, ensure_ascii=True),
+                          json.dumps(details, ensure_ascii=True)[:12000]]
+            if n and enabled(self.cfg(proj), fn["unit"], fn["name"]):
+                lines += ["", f"GTE: {n} coprocessor instructions. Trusted gte_* macros are supplied by the compiler; "
+                          "read guide('psx') for the helpers. Raw assembly submissions are rejected."]
         prev = {r["name"]: r for r in self.store.all("SELECT name, kind, size, preview FROM symbols WHERE project_id=?", proj["id"])}
         calls = sorted(x["calls"].get(fn["vram"], ()))
         callers = sorted(x["called_by"].get(fn["vram"], ()))
@@ -609,7 +666,7 @@ class RomNetwork(
             lines.append("called by: " + ", ".join(syms.label(a) for a in callers[:30]))
         used = sorted(x["uses"].get(fn["vram"], ()))
         if used:
-            lines += ["", "### Data it uses (declare what you need as extern in your source, or in context.h)"]
+            lines += ["", "### Data it uses (check the access mode before choosing declarations in source or context.h)"]
             for a in used[:40]:
                 name, _off = syms.name_at(a)
                 r = prev.get(name)
@@ -722,7 +779,19 @@ class RomNetwork(
                 ]
         return "\n".join(lines)
 
-    def export_rom(self, slug: str, log=print) -> dict:
+    def export_disc(self, slug: str, original: Path, edited: Path | None = None, log=print) -> dict:
+        from ..rom.disc_export import export_disc
+
+        result = export_disc(self, slug, original, edited, log)
+        proj = self._project(slug)
+        with self.store.tx() as db:
+            cfg = json.loads(db.execute("SELECT config FROM projects WHERE id=?", (proj["id"],)).fetchone()["config"])
+            cfg.setdefault("rom", {}).setdefault("disc", {}).setdefault("sha256", result["base_sha256"])
+            cfg["disc_export"] = {"t": time.time(), **result}
+            db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
+        return result
+
+    def export_rom(self, slug: str, log=print, translation_units: list[dict] | None = None) -> dict:
         """Write a rebuildable source tree (the base for ports and mods) and prove it rebuilds the game."""
         if self.is_analysis(self._project(slug)):
             raise NetworkError("an analysis project has no source tree to export: its findings are notes on its work items")
@@ -733,7 +802,9 @@ class RomNetwork(
 
         proj = self._project(slug)
         if self.cfg(proj).get("mapping"):
-            raise NetworkError("mapping v1 verifies individual functions; complete-disc export is not supported yet")
+            raise NetworkError("mapping v1 supports fixed-extent disc export; a complete source-tree export is not supported yet")
+        if translation_units is not None and self.cfg(proj).get("platform") != "psx":
+            raise NetworkError("translation-unit export groups currently support PS1 projects")
         if self.cfg(proj).get("platform") in X86_PLATFORMS:
             from ..rom.export_pc import export_pc
 
@@ -768,7 +839,8 @@ class RomNetwork(
             export = export_gb
         else:
             export = export_gba if platform == "gba" else export_rom
-        res = export(self, slug, Path(proj["root"]) / "source", log=log)
+        kwargs: dict = {"translation_units": translation_units} if translation_units is not None else {}
+        res = export(self, slug, Path(proj["root"]) / "source", log=log, **kwargs)
         with self.store.tx() as db:  # shown on the project page: what's in the tree and whether it rebuilds
             cfg = _stored(
                 db.execute("SELECT config FROM projects WHERE id=?", (proj["id"],)).fetchone()["config"], f"the config of {proj['slug']}"

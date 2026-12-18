@@ -16,6 +16,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -288,7 +289,10 @@ class ViewsMixin:
             tc = toolchains.get(cfg["compiler"]["toolchain"])
             compiler = {"toolchain": tc.id, "name": SHORT_NAMES.get(tc.id, tc.name), "flags": cfg["compiler"]["flags"],
                         "aspsx": cfg["compiler"].get("aspsx", ""), "probe": cfg.get("compiler_probe"),
+                        "libraries": cfg.get("psyq_libraries"),
+                        "small_data": cfg.get("small_data"),
                         "units": cfg["compiler"].get("units", {}),
+                        "functions": cfg["compiler"].get("functions", {}),
                         "unit_names": [r["unit"] for r in self.store.all(
                             "SELECT DISTINCT unit FROM functions WHERE project_id=? ORDER BY unit", proj["id"])],
                         "installed": toolchains.installed(tc.id) is not None, "proprietary": tc.proprietary,
@@ -789,9 +793,230 @@ class ViewsMixin:
 
     def _automatic_compiler_probe(self, slug: str) -> None:
         try:
+            self.identify_psyq_libraries(slug, apply=True, log=lambda _: None)
+        except Exception:
+            logging.getLogger(__name__).debug("automatic PSY-Q library scan unavailable", exc_info=True)
+        try:
+            self.small_data_evidence(slug)
+        except Exception:
+            logging.getLogger(__name__).debug("automatic small-data inspection unavailable", exc_info=True)
+        try:
             self.probe_compiler(slug, log=lambda _: None)
         except Exception:
             logging.getLogger(__name__).debug("automatic PS1 compiler probe unavailable", exc_info=True)
+
+    def identify_psx_bios(self, slug: str) -> dict:
+        from ..rom.psx_bios import recognize
+
+        proj = self._project(slug)
+        cfg = self.cfg(proj)
+        if cfg.get("platform") != "psx" or self.fork_slug(slug):
+            raise NetworkError("BIOS dispatch recognition requires a PS1 ROM project")
+        if self._link(slug) is not None:
+            return {"recognized": 0, "renamed": 0, "set_aside": 0}
+        recognized, renamed, aside, owners = 0, 0, 0, {}
+        with self.store.tx() as db:
+            rows = db.execute("SELECT * FROM functions WHERE project_id=? AND size BETWEEN 12 AND 32 "
+                              "AND json_extract(meta,'$.bios') IS NULL", (proj["id"],)).fetchall()
+            for fn in rows:
+                meta = json.loads(fn["meta"] or "{}")
+                if meta.get("for_agents") or meta.get("review") or db.execute(
+                        "SELECT 1 FROM claims WHERE function_id=?", (fn["id"],)).fetchone():
+                    continue
+                bios = recognize(fn["target"] or b"")
+                if bios is None:
+                    continue
+                bios["unit"] = fn["unit"]
+                desired = bios["name"]
+                if db.execute("SELECT 1 FROM symbols WHERE project_id=? AND name=? UNION ALL "
+                              "SELECT 1 FROM functions WHERE project_id=? AND name=?",
+                              (proj["id"], desired, proj["id"], desired)).fetchone():
+                    desired = re.sub(r"\W", "_", fn["unit"]) + "_" + desired + f"_{fn['vram']:08X}"
+                if not db.execute("SELECT 1 FROM symbols WHERE project_id=? AND name=?", (proj["id"], desired)).fetchone():
+                    automatic = bool(re.search(r"(?:^|_)func_[0-9A-Fa-f]{8}$", fn["name"]))
+                    rename = (automatic and fn["status"] in ("open", "asm") and not fn["best_source"]
+                              and not fn["matched_source"] and not cfg.get("mapping"))
+                    if rename:
+                        db.execute("UPDATE symbols SET kind='alias' WHERE project_id=? AND name=?", (proj["id"], fn["name"]))
+                        db.execute("UPDATE functions SET name=? WHERE id=?", (desired, fn["id"]))
+                        renamed += 1
+                    db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?,?)",
+                               (proj["id"], desired, fn["vram"], fn["size"], "func" if rename else "alias"))
+                    owners[desired] = fn["unit"]
+                bios["alias"], bios["original_name"] = desired, fn["name"]
+                meta["bios"] = bios
+                meta["kind"] = "library"
+                meta["asm_code"] = f"BIOS dispatch wrapper {bios['gate']}:{bios['slot']:02X} ({bios['api'] or 'unlabelled slot'})"
+                db.execute("UPDATE functions SET meta=?, status=CASE WHEN status='open' THEN 'asm' ELSE status END WHERE id=?",
+                           (json.dumps(meta), fn["id"]))
+                recognized += 1
+                aside += fn["status"] == "open"
+        if recognized:
+            self._layout_changed(proj["id"])
+            if cfg.get("mapping"):
+                self._update_cfg(slug, lambda c: c["mapping"]["symbol_units"].update(owners))
+            for key in list(self._syms):
+                if isinstance(key, tuple) and key[0] == proj["id"]:
+                    self._syms.pop(key, None)
+        return {"recognized": recognized, "renamed": renamed, "set_aside": aside}
+
+    def import_psx_debug(self, slug: str, files: list[tuple[str, bytes]], apply: bool = False,
+                         unit: str | None = None) -> dict:
+        from ..rom import psyqsym
+
+        proj = self._project(slug)
+        if self.fork_slug(slug) or self.cfg(proj).get("platform") != "psx":
+            raise NetworkError("debug information import requires a PS1 ROM project")
+        if self._link(slug) is not None:
+            raise NetworkError("import debug information on the room's host copy")
+        image, segments = self._rom(proj)
+        report = psyqsym.inspect(files, [(s.name, image[s.rom_start:s.rom_end], s.vram) for s in segments],
+                                 [dict(f) for f in self.store.all("SELECT * FROM functions WHERE project_id=?", proj["id"])], unit)
+        report["applied"] = 0
+        if apply:
+            with self.store.tx() as db:
+                for hit in report["hits"]:
+                    fid = hit["function_id"]
+                    if fid and db.execute("SELECT 1 FROM claims WHERE function_id=?", (fid,)).fetchone():
+                        continue
+                    existing = db.execute("SELECT address FROM symbols WHERE project_id=? AND name=?", (proj["id"], hit["name"])).fetchone()
+                    if existing and existing["address"] != hit["address"]:
+                        continue
+                    # Keep canonical names and all source intact; aliases resolve at the same linked address.
+                    db.execute("INSERT OR IGNORE INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?, 'alias')",
+                               (proj["id"], hit["name"], hit["address"], hit.get("size", 0)))
+                    if fid:
+                        fn = db.execute("SELECT meta FROM functions WHERE id=?", (fid,)).fetchone()
+                        meta = json.loads(fn["meta"] or "{}")
+                        meta["debug"] = {k: v for k, v in hit.items() if k != "function_id"}
+                        db.execute("UPDATE functions SET meta=? WHERE id=?", (json.dumps(meta), fid))
+                    report["applied"] += 1
+            self._layout_changed(proj["id"])
+            for key in list(self._syms):
+                if isinstance(key, tuple) and key[0] == proj["id"]:
+                    self._syms.pop(key, None)
+        summary = {**report, "hits": report["hits"][:100]}
+        def save(cfg):
+            cfg["debug_information"] = summary
+            if apply and cfg.get("mapping"):
+                owners = cfg["mapping"]["symbol_units"]
+                for hit in report["hits"]:
+                    owners.setdefault(hit["name"], hit["unit"])
+
+        self._update_cfg(slug, save)
+        return summary
+
+    def small_data_evidence(self, slug: str) -> dict:
+        from ..rom import small_data
+
+        proj = self._project(slug)
+        cfg = self.cfg(proj)
+        if self.fork_slug(slug) or cfg.get("platform") != "psx":
+            raise NetworkError("small-data inspection requires a PS1 ROM project")
+        report = small_data.analyze(
+            [dict(r) for r in self.store.all("SELECT * FROM functions WHERE project_id=? AND status IN ('open','matched')", proj["id"])],
+            [dict(r) for r in self.store.all("SELECT * FROM symbols WHERE project_id=? AND kind NOT IN ('func','alias')",
+                                             proj["id"])], cfg.get("gp", 0))
+        report["gp_source"] = "header" if cfg.get("rom", {}).get("gp") else "entry" if cfg.get("gp") else "unused or unresolved"
+        for unit, row in report["units"].items():
+            profile = compiler_settings(cfg, unit)
+            flags = profile.get("flags", toolchains.get(profile["toolchain"]).flags)
+            row["active_threshold"] = small_data.threshold(flags)
+        self._update_cfg(slug, lambda current: current.__setitem__("small_data", report))
+        return report
+
+    def identify_psyq_libraries(self, slug: str, datasets: list[dict] | None = None,
+                                apply: bool = False, log=print, unit: str | None = None) -> dict:
+        import tempfile
+
+        from ..rom import psyq
+
+        proj = self._project(slug)
+        if self.fork_slug(slug) or self.cfg(proj).get("platform") != "psx":
+            raise NetworkError("PSY-Q library identification requires a PS1 ROM project")
+        if self._link(slug) is not None:
+            raise NetworkError("identify libraries on the room's host copy")
+        if datasets is not None and (not isinstance(datasets, list) or len(datasets) > 64):
+            raise NetworkError("provide at most 64 signature files at a time")
+        cache = self.workspace / ".decomp" / "psyq-signatures"
+        prepared, total = [], 0
+        for dataset in datasets or []:
+            if not isinstance(dataset, dict):
+                raise NetworkError("each signature file needs text and an SDK version")
+            text, version = dataset.get("text", ""), dataset.get("version") or "unknown"
+            if not isinstance(text, str):
+                raise NetworkError("signature file text must be a string")
+            total += len(text.encode("utf-8"))
+            if total > psyq.MAX_BYTES:
+                raise NetworkError("signature upload exceeds 50 MiB")
+            psyq.parse(text, version)  # validate the whole upload before persisting any file
+            body = json.dumps({"version": version, "records": json.loads(text)}, ensure_ascii=False, separators=(",", ":"))
+            prepared.append((hashlib.sha256(body.encode()).hexdigest(), body))
+        if prepared:
+            cache.mkdir(parents=True, exist_ok=True)
+            for digest, body in prepared:
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cache, delete=False) as tmp:
+                    tmp.write(body)
+                    staging = Path(tmp.name)
+                staging.replace(cache / f"{digest}.json")
+        signatures, skipped, total = [], 0, 0
+        for path in sorted(cache.glob("*.json")):
+            total += path.stat().st_size
+            if total > 256 << 20:
+                raise NetworkError("local signature cache exceeds 256 MiB")
+            dataset = json.loads(path.read_text(encoding="utf-8"))
+            found, omitted = psyq.parse(json.dumps(dataset["records"], ensure_ascii=False), dataset["version"])
+            signatures.extend(found)
+            skipped += omitted
+            if len(signatures) > psyq.MAX_RECORDS:
+                raise NetworkError("local cache exceeds 50,000 signatures")
+        image, segments = self._rom(proj)
+        if unit is not None:
+            segments = [s for s in segments if s.name == unit]
+            if not segments:
+                raise NetworkError(f"unknown source unit {unit!r}")
+        report = psyq.scan([(s.name, image[s.rom_start:s.rom_end], s.vram, s.rom_start) for s in segments], signatures)
+        report.update({"signatures": len(signatures), "weak_signatures_skipped": skipped, "applied": 0, "renamed": 0,
+                       "label_count": len(report["hits"]), "conflict_count": len(report["conflicts"])})
+        report["unit"] = unit
+        rows = {(f["unit"], f["rom_offset"], f["vram"]): f for f in self.store.all(
+            "SELECT * FROM functions WHERE project_id=?", proj["id"])}
+        if apply and not report["truncated"] and report["hits"]:
+            agent, _ = self.local_agent("you")
+            for hit in report["hits"]:
+                fn = rows.get((hit["unit"], hit["rom_offset"], hit["address"]))
+                if fn is None or fn["rom_offset"] + fn["size"] > hit["matched_end"]:
+                    continue
+                if self.store.one("SELECT 1 FROM claims WHERE function_id=?", fn["id"]):
+                    continue
+                meta = json.loads(fn["meta"] or "{}")
+                if meta.get("for_agents"):
+                    continue
+                desired = hit["name"]
+                if self.store.one("SELECT 1 FROM symbols WHERE project_id=? AND name=? AND address<>?",
+                                  proj["id"], desired, fn["vram"]) or self.store.one(
+                        "SELECT 1 FROM functions WHERE project_id=? AND name=? AND id<>?", proj["id"], desired, fn["id"]):
+                    desired = re.sub(r"\W", "_", hit["unit"]) + "_" + desired
+                if re.search(r"(?:^|_)func_[0-9A-Fa-f]{8}$", fn["name"]) and not self.cfg(proj).get("mapping"):
+                    try:
+                        renamed = self.rename_symbol(agent, slug, fn["name"], desired, "PSY-Q library signature")
+                        report["renamed"] += renamed.startswith("✅")
+                    except NetworkError:
+                        pass  # recognition is still useful when a stable name cannot be replaced
+                meta.update({"kind": "library", "library": hit,
+                             "asm_code": f"recognized PSY-Q library function {hit['name']} (SDK {', '.join(hit['versions'])})"})
+                with self.store.tx() as db:
+                    changed = db.execute("UPDATE functions SET meta=?, status=CASE WHEN status='open' THEN 'asm' ELSE status END "
+                                         "WHERE id=? AND id NOT IN (SELECT function_id FROM claims)", (json.dumps(meta), fn["id"])).rowcount
+                report["applied"] += changed
+        summary = {k: v for k, v in report.items() if k not in ("hits", "conflicts")}
+        summary["hits"] = report["hits"][:100]
+        summary["conflicts"] = report["conflicts"][:100]
+        self._update_cfg(slug, lambda cfg: cfg.__setitem__("psyq_libraries", summary))
+        if apply:
+            self.small_data_evidence(slug)
+        log(f"PSY-Q signatures: {len(signatures)} usable, {len(report['hits'])} labels, {report['applied']} functions recognized")
+        return report
 
     def probe_compiler(self, slug: str, unit: str | None = None, expanded: bool = False, log=print) -> dict:
         from ..rom import psx_probe
@@ -846,6 +1071,40 @@ class ViewsMixin:
             units.pop(unit, None)
         self._save_compiler(proj, cfg, unit)
 
+    def set_function_compiler(self, slug: str, function: str, toolchain: str | None = None,
+                              flags: list[str] | None = None, aspsx: str | None = None) -> None:
+        """Set one function's own compiler (it wins over its unit's and the project's), or remove its override when
+        no settings are supplied. A function can be moved to another toolchain (mwcc-ps2 among PS2 functions built
+        with Metrowerks code), or just given other flags."""
+        if self.fork_slug(slug):
+            raise NetworkError("a fork builds with the project's own compilers and flags")
+        proj = self._project(slug)
+        if self.is_analysis(proj):
+            raise NetworkError("an analysis project doesn't compile: its agents read the target with REA")
+        if not isinstance(function, str) or not self.store.one(
+                "SELECT 1 FROM functions WHERE project_id=? AND name=?", proj["id"], function):
+            raise NetworkError(f"unknown function {function!r}")
+        if flags is not None and (not isinstance(flags, list) or any(not isinstance(f, str) for f in flags)):
+            raise NetworkError("flags must be a list of strings")
+        if aspsx is not None and not isinstance(aspsx, str):
+            raise NetworkError("aspsx must be a version string")
+        cfg = self.cfg(proj)
+        functions = cfg["compiler"].setdefault("functions", {})
+        profile: dict = dict(functions.get(function, {})) if toolchain is not None or flags is not None or aspsx is not None else {}
+        if toolchain is not None:
+            profile["toolchain"] = toolchains.get(arch_toolchain(toolchain, cfg.get("arch") or "")).id
+        if flags is not None:
+            profile["flags"] = flags
+        if aspsx is not None:
+            profile["aspsx"] = aspsx
+        if profile:
+            functions[function] = profile
+        else:
+            functions.pop(function, None)
+        if not functions:
+            cfg["compiler"].pop("functions", None)
+        self._save_compiler(proj, cfg, function=function)
+
     @staticmethod
     def _check_aspsx(toolchain: str, aspsx: str) -> None:
         from ..psx_compile import validate_version
@@ -860,10 +1119,21 @@ class ViewsMixin:
             toolchains.require("maspsx")
             toolchains.require("binutils-mips")
 
-    def _save_compiler(self, proj, cfg: dict, unit: str | None = None) -> None:
-        """Store new compiler settings once the functions they apply to still match under them."""
+    def _save_compiler(self, proj, cfg: dict, unit: str | None = None, function: str | None = None) -> None:
+        """Store new compiler settings once the functions they apply to still match under them (all of them, those of
+        one `unit`, or one `function`)."""
+        if cfg.get("small_data"):
+            from ..rom.small_data import threshold
+
+            for name, row in cfg["small_data"]["units"].items():
+                profile = compiler_settings(cfg, name)
+                row["active_threshold"] = threshold(profile.get("flags", toolchains.get(profile["toolchain"]).flags))
         for name in [None, *cfg["compiler"].get("units", {})]:
             settings = compiler_settings(cfg, name)
+            self._check_aspsx(settings["toolchain"], settings.get("aspsx", ""))
+        for name in cfg["compiler"].get("functions", {}):
+            row = self.store.one("SELECT unit FROM functions WHERE project_id=? AND name=?", proj["id"], name)
+            settings = compiler_settings(cfg, row["unit"] if row else None, name)
             self._check_aspsx(settings["toolchain"], settings.get("aspsx", ""))
         if cfg.get("compiler_probe"):
             cfg["compiler_probe"]["stale"] = True
@@ -871,6 +1141,8 @@ class ViewsMixin:
         affected = self.store.all("SELECT * FROM functions WHERE project_id=? AND status='matched'", proj["id"])
         if unit is not None:
             affected = [fn for fn in affected if fn["unit"] == unit]
+        if function is not None:
+            affected = [fn for fn in affected if fn["name"] == function]
         broken = self.regression_test(proposed, None, only=affected,
                                       header_for=lambda fn: self._must_context(proj["id"], fn["unit"])["header"])
         if broken:
@@ -881,5 +1153,8 @@ class ViewsMixin:
                 raise NetworkError("compiler settings changed while checking matches; retry")
             db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
             db.execute("UPDATE functions SET seed=NULL, best_score=NULL WHERE project_id=? AND status='open' "
-                       "AND (? IS NULL OR unit=?)", (proj["id"], unit, unit))
-            self._event(db, proj["id"], None, "compiler", f"updated compiler settings for {unit or 'project default'}")
+                       "AND (? IS NULL OR unit=?) AND (? IS NULL OR name=?)", (proj["id"], unit, unit, function, function))
+            self._event(db, proj["id"], None, "compiler",
+                        f"updated compiler settings for {function or unit or 'project default'}")
+            if cfg.get("platform") == "psx":
+                self._refresh_gp_guidance(db, proj["id"])

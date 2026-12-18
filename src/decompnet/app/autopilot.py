@@ -221,7 +221,7 @@ class AutopilotMixin:
             else:  # m2c, from the assembly
                 data_asm = "\n".join(self._jtbl_asm(proj, fn)) if "jtbl_" in (fn["asm"] or "") else None
                 draft = seeds.generate_from_asm(self._asm_text(fn, proj), fn["name"],
-                                                compiler_settings(self.cfg(proj), fn["unit"])["toolchain"],
+                                                compiler_settings(self.cfg(proj), fn["unit"], fn["name"])["toolchain"],
                                                 ctx["header"], data_asm, valid=True)
                 if not draft:
                     why = f"{fn['name']}: m2c made no draft"

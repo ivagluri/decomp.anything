@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .. import rea, seeds, toolchains
 from ..network import NetworkError
+from ..project import compiler_settings
 from ..rom import buildinfo, debuginfo, detect, library, match, pe, split
 from ..rom.symbols import IDENT, Symbol, SymbolTable
 from . import analysis, sources
@@ -389,7 +390,7 @@ class CreationMixin:
         self._update_cfg(slug, change)
 
     def import_rom(self, data: bytes | Path, *, toolchain: str | None = None, flags: list[str] | None = None,
-                   confirmed: bool = False, name: str = "", log=print) -> str:
+                   confirmed: bool = False, name: str = "", log=print, cue_track: int | None = None) -> str:
         """Import a game the user owns (ROM bytes, or a file such as a disc image): split it, store every function
         as a target. Returns the slug."""
         if not confirmed:
@@ -417,10 +418,15 @@ class CreationMixin:
             compiler = toolchain if toolchain and toolchain.startswith(("GC/", "Wii/", "DS/")) else None
             return self.forks.create_scratch(project_file, compiler=compiler, log=log)
         log(f"finding functions in {source.name if source is not None else (name or 'the file')}…")
-        picked = detect.identify(data, name)
+        picked = detect.identify(data, name, cue_track=cue_track)
         rom, info = picked.data, picked.info
+        if picked.platform == "psx" and info.get("disc"):
+            from ..rom.mapping import file_digest
+
+            info["disc"]["sha256"] = file_digest(data) if isinstance(data, Path) else hashlib.sha256(data).hexdigest()
         for p in self.store.all("SELECT slug, config FROM projects"):
-            if json.loads(p["config"]).get("rom", {}).get("sha1") == info["sha1"]:
+            previous = json.loads(p["config"]).get("rom", {})
+            if previous.get("sha1") == info["sha1"] and previous.get("disc", {}).get("sha256") == info.get("disc", {}).get("sha256"):
                 if picked.platform in ("sms", "gg"):
                     self._remember_input(p["slug"], info)
                 return self._imported_already(p["slug"], log)
@@ -452,24 +458,40 @@ class CreationMixin:
         toolchain = toolchain or DEFAULT_TOOLCHAIN.get(res.compiler, DEFAULT_TOOLCHAIN[info["compiler_guess"]])
         tc = toolchains.get(toolchain)
         default_flags = tc.flags
-        if picked.platform in ("psx", "ps2"):
+        small_data_report = None
+        if picked.platform == "psx":
+            from ..rom import small_data
+
+            small_data_report = small_data.analyze(
+                [{"name": f.name, "unit": f.segment, "target": b"".join(ln.word.to_bytes(4, "little") for ln in f.lines)}
+                 for f in res.functions],
+                [{"name": s.name, "address": s.vram, "size": s.size, "kind": s.kind} for s in res.data], res.gp)
+            resident = small_data_report["units"].get(small_data_report["default_unit"], {})
+            default_flags = small_data.with_threshold(tc.flags, resident.get("default_threshold", 0))
+            small_data_report["gp_source"] = "header" if info.get("gp") else "entry" if res.gp else "unused or unresolved"
+        elif picked.platform == "ps2":
             default_flags = [f for f in tc.flags if not f.startswith("-G")] + [f"-G{8 if res.gp else 0}"]
         cfg = {
             "kind": "rom", "platform": picked.platform, "big_endian": picked.big_endian, "gp": res.gp,
             "rom": {**info, "file": res.image or picked.filename, "program": picked.filename},
             "segments": [vars(s) for s in res.segments],
-            "compiler": {"toolchain": toolchain, "flags": flags or default_flags, "timeout": 20},
+            "compiler": {"toolchain": toolchain, "flags": default_flags if flags is None else flags, "timeout": 20},
             "legal": {"basis": "personal-copy", "license": "personal use only",
                       "statement": "imported by the owner of this copy of the game, who confirmed it was legally obtained",
                       "confirmed_at": time.time()},
             "context": {"file": None},
         }
-        if picked.platform == "psx" and flags is None and picked.overlays:
-            # overlays default to -G0 (no gp-relative small data); resident code and each overlay can be tuned in Settings
+        if picked.platform == "psx" and flags is None and picked.overlays and small_data_report is not None:
+            # each overlay gets the -G its own instructions suggest; resident code and overlays can be tuned in Settings
             cfg["compiler"]["units"] = {
-                f"ovl_{name}": {"flags": [f for f in default_flags if not f.startswith("-G")] + ["-G0"]}
+                f"ovl_{name}": {"flags": small_data.with_threshold(default_flags, small_data_report["units"].get(
+                    f"ovl_{name}", {}).get("default_threshold", 0))}
                 for name, *_ in picked.overlays
             }
+        if small_data_report is not None:
+            cfg["small_data"] = small_data_report
+            for unit, row in small_data_report["units"].items():
+                row["active_threshold"] = small_data.threshold(compiler_settings(cfg, unit).get("flags", tc.flags))
         symbols = SymbolTable()
         for name, addr in res.named.items():
             symbols.add(Symbol(name, addr, 0, "func"), reindex=False)
@@ -493,6 +515,11 @@ class CreationMixin:
         symbols._reindex()
 
         now = time.time()
+        context_header = BASE_HEADER.format(title=info["title"]) + (GP_NOTE if res.gp else "")
+        if picked.platform == "psx":
+            from ..psx_gte import TYPES
+
+            context_header += TYPES
         with self.store.tx() as db:
             pid = db.execute("INSERT INTO projects(slug,name,description,arch,big_endian,root,config) VALUES(?,?,?,?,?,?,?)",
                              (slug, info["title"], f"{info['game_code']} · {info['region']} · {len(res.functions)} functions",
@@ -509,11 +536,20 @@ class CreationMixin:
                 db.execute("INSERT INTO symbols(project_id,name,address,size,kind,preview) VALUES(?,?,?,?,?,?)",
                            (pid, s.name, s.address, s.size, s.kind, preview))
             db.execute("INSERT INTO context_versions(project_id,version,header,agent_id,message,created_at,unit) "
-                       "VALUES(?,?,?,?,?,?,?)", (pid, 1, BASE_HEADER.format(title=info["title"]) + (GP_NOTE if res.gp else ""),
+                       "VALUES(?,?,?,?,?,?,?)", (pid, 1, context_header,
                                                   None, "basic types", now, ""))
             self._event(db, pid, None, "import", f"{len(res.functions)} functions from {info['title']}")
         log(f"ready: {len(res.functions)} functions to decompile")
-        if picked.platform == "psx" and self.auto_probe_compilers and seeds.available() and toolchains.installed(toolchain):
+        if picked.platform == "psx":
+            self.identify_psx_bios(slug)
+        if picked.debug_files:
+            try:
+                self.import_psx_debug(slug, picked.debug_files, apply=True)
+            except ValueError as exc:
+                log(f"debug information skipped: {exc}")
+        if picked.platform == "psx" and self.auto_probe_compilers and (
+                (seeds.available() and toolchains.installed(toolchain)) or
+                any((self.workspace / ".decomp" / "psyq-signatures").glob("*.json"))):
             threading.Thread(target=self._automatic_compiler_probe, args=(slug,), daemon=True).start()
         if self.cfg(self._project(slug)).get("platform") in X86_PLATFORMS:
             try:

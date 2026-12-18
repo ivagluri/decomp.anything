@@ -3,6 +3,7 @@ disc image."""
 
 from __future__ import annotations
 
+import contextlib
 import re
 import struct
 from dataclasses import dataclass, field
@@ -46,6 +47,7 @@ class Picked:
     big_endian: bool
     overlays: list = field(default_factory=list)  # (name, bytes, load address): code in other files on the disc
     image: object | None = None  # PE/ELF already read by identify(): importing doesn't parse it twice
+    debug_files: list = field(default_factory=list)  # sanitized basename and local debug bytes
 
 
 def _program(data: bytes, name: str = "") -> Picked | None:
@@ -86,11 +88,23 @@ def _program(data: bytes, name: str = "") -> Picked | None:
     return None
 
 
-def identify(src: bytes | Path, name: str = "", log=None) -> Picked:
+def identify(src: bytes | Path, name: str = "", log=None, cue_track: int | None = None) -> Picked:
     """What the user picked: a ROM or program (bytes or a file), or a disc image (read from the file in place)."""
+    if cue_track is not None and (not isinstance(src, (str, Path)) or Path(src).suffix.lower() != ".cue"):
+        raise RomError("cue_track applies to a local CUE sheet")
     if isinstance(src, (str, Path)):
         path = Path(src)
         name = name or path.name
+        if path.suffix.lower() == ".cue":
+            from . import cue
+
+            sheet = cue.read(path)
+            selected = sheet.select(cue_track)
+            with cue.TrackStream(selected) as stream:
+                picked = _from_disc(stream, name)
+            picked.info["disc"].update({"format": "cue", "track": selected.number,
+                                        "tracks": [t.metadata() for t in sheet.tracks]})
+            return picked
         if path.stat().st_size <= SMALL:
             return identify(path.read_bytes(), name, log=log)
         with open(path, "rb") as f:
@@ -101,7 +115,9 @@ def identify(src: bytes | Path, name: str = "", log=None) -> Picked:
         if chd.is_chd(head):  # a compressed disc image: read in place, a hunk at a time
             with chd.Chd(path) as disc:
                 if psx.is_disc(disc):
-                    return _from_disc(disc, name)
+                    picked = _from_disc(disc, name)
+                    picked.info["disc"]["format"] = "chd"
+                    return picked
             raise RomError("this CHD doesn't hold a PlayStation disc this app can read")
         with open(path, "rb") as f:
             if psx.is_disc(f):
@@ -114,6 +130,8 @@ def identify(src: bytes | Path, name: str = "", log=None) -> Picked:
     if found is not None:
         image, info = found
         return Picked("c64", image, "memory.c64", info, False)
+    if name.lower().endswith(".cue"):
+        raise RomError("import a CUE sheet by its local path, with its binary tracks in the same folder")
     if psx.is_disc(src):
         return _from_disc(src, name)
     if src[:4] == b"\x7fELF":
@@ -121,7 +139,7 @@ def identify(src: bytes | Path, name: str = "", log=None) -> Picked:
     raise RomError("this isn't a ROM, disc or game program this app can read: pick an N64 ROM (.z64, .n64, .v64), "
                    "a Game Boy or Game Boy Color ROM (.gb, .gbc), an NES ROM (.nes), a Master System or Game Gear ROM "
                    "(.sms, .gg), a Commodore 64 program (.prg, .t64, .d64, .tap, .crt, .g64) or VICE snapshot (.vsf), "
-                   "a PlayStation 1 or 2 disc image (.bin, .iso, .chd) or its program file (e.g. SLUS_200.00)")
+                   "a PlayStation 1 or 2 disc image (.bin, .img, .iso, .cue, .chd) or its program file (e.g. SLUS_200.00)")
 
 
 def _from_disc(src, name: str = "") -> Picked:
@@ -132,13 +150,21 @@ def _from_disc(src, name: str = "") -> Picked:
     if name:
         # The stored file is the disc's program, not the disc image: keep the disc's name, use its program extension.
         picked.filename = _filename(name, picked.filename, keep_extension=False)
+    disc = psx._Disc(src)
+    picked.info["disc"] = {"format": "iso" if disc.size == 2048 else "raw", "sector_size": disc.size, "skip": disc.skip}
     if picked.platform == "psx":
+        from .psyqsym import discover
+
+        with contextlib.suppress(RomError, struct.error, IndexError):
+            picked.debug_files = discover(psx._Disc(src))
         main = (picked.info["load"], picked.info["load"] + picked.info["size"] - 0x800)
     else:
         segs = overlays._elf_segments(raw) or []
         main = (min((a for a, _ in segs), default=0), max((a + len(d) for a, d in segs), default=0))
     try:
-        picked.overlays = overlays.find(psx._Disc(src), boot, picked.platform, main)
+        discovery = {}
+        picked.overlays = overlays.find(psx._Disc(src), boot, picked.platform, main, discovery)
+        picked.info["overlay_discovery"] = discovery
     except (RomError, struct.error, IndexError):  # an odd disc: the program alone still works
         picked.overlays = []
     return picked

@@ -177,8 +177,8 @@ def check_header_use(source: str, header: str) -> None:
                                  "context.h macros are for the GTE and register pins only")
 
 
-def check_source(source: str) -> None:
-    if len(source.encode()) > MAX_SOURCE_BYTES:
+def check_source(source: str, *, check_size: bool = True) -> None:
+    if check_size and len(source.encode()) > MAX_SOURCE_BYTES:
         raise SourceRejected(f"source too large (max {MAX_SOURCE_BYTES} bytes)")
     spliced = re.sub(r"\\\r?\n", "", source)
     cleaned = re.sub(r'//[^\n]*|/\*.*?\*/', " ", spliced, flags=re.DOTALL)
@@ -202,6 +202,7 @@ class CompilerConfig:
     runtime32: str | None = None  # 32-bit x86 C runtime for old i386 compiler binaries (see toolchains)
     wsl: bool = False  # a Linux toolchain on Windows: runs inside WSL 2, `cmd` holds WSL paths (see wsl.py)
     container_dirs: tuple[str, ...] = ()  # Linux compiler and runtime in a disposable macOS Docker container
+    psx_gte: bool = False  # the compiler supplies the immutable GTE intrinsics header
 
 
 @dataclass
@@ -310,12 +311,19 @@ def compile_source(cfg: CompilerConfig, context_header: str, source: str, truste
         try:
             check_source(source)
             check_header_use(source, context_header)  # (no assembly pasted in through the header's macros either)
+            if cfg.psx_gte:
+                from .psx_gte import check_overrides
+
+                check_source(re.sub(r"\\\r?\n", "", context_header), check_size=False)
+                check_source(re.sub(r"\\\r?\n", "", source))
+                check_overrides(context_header)
+                check_overrides(source)
         except SourceRejected as e:
             return CompileResult(False, None, f"rejected: {e}")
 
     cache_key = (
         tuple(cfg.cmd), _sandbox_mode(cfg), cfg.image, cfg.container_dirs, cfg.ro_paths,
-        cfg.include_dirs,
+        cfg.include_dirs, cfg.psx_gte,
         hashlib.sha256((context_header + "\0" + source).encode()).digest(),
     )
     cached = _cache_lookup(cache_key)
@@ -339,10 +347,15 @@ def compile_source(cfg: CompilerConfig, context_header: str, source: str, truste
                 shutil.copytree(d, inc, dirs_exist_ok=True)
             _SLOT_LAST_INCLUDES[slot_id] = cfg.include_dirs
 
+        if cfg.psx_gte:
+            from .psx_gte import header_path
+
+            shutil.copyfile(header_path(), inc / "psx_gte.h")
         # LF on every platform: to old GCCs a backslash before CRLF doesn't continue a line
         (inc / "context.h").write_text(context_header, encoding="utf-8", newline="\n")
 
-        (work / "func.c").write_text('#include "context.h"\n#line 1 "func.c"\n' + source + "\n", encoding="utf-8",
+        prefix = '#include "psx_gte.h"\n' if cfg.psx_gte else ""
+        (work / "func.c").write_text(prefix + '#include "context.h"\n#line 1 "func.c"\n' + source + "\n", encoding="utf-8",
                                      newline="\n")
 
         obj = work / "func.o"

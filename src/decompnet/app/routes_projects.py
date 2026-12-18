@@ -63,7 +63,9 @@ def register(ctx: ServerContext) -> None:
         return out
 
     def p_compiler(slug, request, data):
-        if data.get("unit"):
+        if data.get("function"):
+            net.set_function_compiler(slug, str(data["function"]), data.get("toolchain"), data.get("flags"), data.get("aspsx"))
+        elif data.get("unit"):
             net.set_unit_compiler(slug, str(data["unit"]), data.get("toolchain"), data.get("flags"), data.get("aspsx"))
         else:
             net.set_compiler(slug, str(data.get("toolchain", "")), data.get("flags"), data.get("aspsx"))
@@ -72,6 +74,26 @@ def register(ctx: ServerContext) -> None:
     def p_compiler_probe(slug, request, data):
         return {"job": jobs.start("compiler probe", lambda log: net.probe_compiler(
             slug, str(data["unit"]) if data.get("unit") else None, bool(data.get("expanded")), log))}
+
+    def p_psyq(slug, request, data):
+        return {"job": jobs.start("PSY-Q libraries", lambda log: net.identify_psyq_libraries(
+            slug, data.get("files"), bool(data.get("apply")), log, str(data["unit"]) if data.get("unit") else None))}
+
+    def p_psx_debug(slug, request, data):
+        import base64
+
+        files = data.get("files", [])
+        if (not isinstance(files, list) or len(files) > 64
+                or any(not isinstance(f, dict) or not isinstance(f.get("data"), str) for f in files)):
+            raise NetworkError("provide at most 64 base64 debug files")
+        if sum(len(f["data"]) for f in files) > 90 << 20:
+            raise NetworkError("debug upload exceeds 64 MiB")
+        try:
+            decoded = [(str(f.get("name", "")), base64.b64decode(f["data"], validate=True)) for f in files]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise NetworkError("invalid base64 debug upload") from exc
+        return {"job": jobs.start("PS1 debug information", lambda log: net.import_psx_debug(
+            slug, decoded, bool(data.get("apply")), str(data["unit"]) if data.get("unit") else None))}
 
     def p_analyze_entry(slug, request, data):
         entry = str(data.get("entry") or "")
@@ -86,9 +108,17 @@ def register(ctx: ServerContext) -> None:
         return net.analysis_read_entry(slug, entry, int(request.query_params.get("offset") or 0),
                                        int(request.query_params.get("length") or 4096))
 
+    def p_disc_export(slug, request, data):
+        if not isinstance(data.get("original"), str) or not data["original"].strip():
+            raise NetworkError("provide the original local BIN, IMG, ISO or CUE path")
+        if data.get("image") is not None and not isinstance(data["image"], str):
+            raise NetworkError("image must be a local flat-build path")
+        return {"job": jobs.start("disc export", lambda log: net.export_disc(
+            slug, Path(data["original"]).expanduser(), Path(data["image"]).expanduser() if data.get("image") else None, log))}
+
     def p_export(slug, request, data):
         def work(log):
-            res = net.export_rom(slug, log=log)
+            res = net.export_rom(slug, log=log, translation_units=data.get("translation_units"))
             return {k: v for k, v in res.items() if k != "log"} | {"log": res.get("log", "")[-1500:]}
         return {"job": jobs.start("export", work)}
 
@@ -256,8 +286,15 @@ def register(ctx: ServerContext) -> None:
                 if (job := net.twins.jobs.get(slug)) and job.state == "running":
                     job.stop.set()
                 return JSONResponse({"stop_requested": True, "slug": slug})
+            if action == "discover":
+                from ..rom.overlay_discovery import discover
+
+                image = hostenv.local_path(str(data.get("image") or ""))
+                if not image.is_file():
+                    raise ValueError("image must name your own local disc image or binary")
+                return JSONResponse({"job": jobs.start("discover mapping candidates", lambda log: discover(image))})
             if action not in ("create", "preview", "apply"):
-                raise ValueError("mapping action must be create, preview, apply, pause or profile")
+                raise ValueError("mapping action must be discover, create, preview, apply, pause or profile")
             text = data.get("profile")
             net.mapping._profile(text)  # schema errors are reported before starting a job
             image = hostenv.local_path(str(data.get("image") or ""))
@@ -288,6 +325,9 @@ def register(ctx: ServerContext) -> None:
         "/api/diff": (lambda s, r, d: net.function_diff(s, r.query_params.get("name", ""),
                                                         r.query_params.get("which", "latest")), ["GET"]),
         "/api/compiler": (p_compiler, ["POST"]), "/api/compiler/probe": (p_compiler_probe, ["POST"]),
+        "/api/compiler/small-data": (lambda s, r, d: net.small_data_evidence(s), ["POST"]),
+        "/api/libraries/psyq": (p_psyq, ["POST"]),
+        "/api/debug/psx": (p_psx_debug, ["POST"]),
         "/api/compiler/preview":
             (lambda s, r, d: net.preview_compiler(s, str(d.get("toolchain", "")), d.get("flags") or None), ["POST"]),
         "/api/project/recheck": (lambda s, r, d: net.recheck_project(s), ["POST"]),
@@ -299,7 +339,8 @@ def register(ctx: ServerContext) -> None:
         # the assembly track: a person's look at a documented routine picked for review (right, or sent back with why)
         "/api/documented/review": (lambda s, r, d: net.review_documented(s, str(d.get("function", "")), d.get("ok") is True,
                                                                           str(d.get("note", ""))), ["POST"]),
-        "/api/export": (p_export, ["POST"]), "/api/open": (p_open, ["POST"]),
+        "/api/export": (p_export, ["POST"]),
+        "/api/disc/export": (p_disc_export, ["POST"]), "/api/open": (p_open, ["POST"]),
         "/api/ide": (p_ide, ["POST"]),
         "/api/delete": (p_delete, ["POST"]), "/api/agents/manual": (p_manual, ["POST"]),
         "/api/try": (p_try, ["POST"]), "/api/release": (p_release, ["POST"]),
