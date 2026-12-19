@@ -4,6 +4,7 @@ built-in API agent. Every tool works on the project the agent was started on."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from functools import cache
 from importlib import resources
+from pathlib import Path
 from typing import cast
 
 import anyio
@@ -230,7 +232,18 @@ def _refs(net: RomNetwork, slug: str) -> list:
 def _read_file(net: RomNetwork, slug: str, path: str, start: int = 1, count: int = 200) -> str:
     if net.fork_slug(slug):
         return net.forks.read_file(slug, path, start, count)
+    # the intake report every prompt says to read first: it sits beside the project, outside any reference folder
+    if (intake := net.intake_file(slug)) is not None and _names_file(path, intake):
+        return references.read([intake.parent], intake.name, start, count)
     return references.read(_refs(net, slug), path, start, count)
+
+
+def _names_file(path: str, file: Path) -> bool:
+    """`path` as an agent writes it (absolute, or the bare name in any case) for exactly `file`."""
+    raw = Path(os.path.expanduser(path.strip().strip("`'\"")))
+    if raw.is_absolute():
+        return raw.resolve() == file.resolve()
+    return len(raw.parts) == 1 and raw.name.lower() == file.name.lower()
 
 
 def _search_code(net: RomNetwork, slug: str, pattern: str, glob: str = "") -> str:

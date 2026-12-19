@@ -545,13 +545,18 @@ class IntakeMixin:
         log(f"intake report: {path.name} ({report['summary']})")
         return report
 
-    def intake_line(self, slug: str) -> str:
-        """The one line every agent prompt and brief gets, pointing at the report instead of rediscovering it."""
+    def intake_file(self, slug: str) -> Path | None:
+        """Where the project's intake report is, once written."""
         proj = self._project(slug)
         cfg = self.cfg(proj)
         if not cfg.get("intake"):
+            return None
+        return Path(proj["root"]) / (cfg["intake"].get("file") or "INTAKE.md")
+
+    def intake_line(self, slug: str) -> str:
+        """The one line every agent prompt and brief gets, pointing at the report instead of rediscovering it."""
+        if (path := self.intake_file(slug)) is None:
             return ""
-        path = Path(proj["root"]) / (cfg["intake"].get("file") or "INTAKE.md")
         return (f"Intake report (facts already extracted at import; read it first with read_file): {path}. "
                 f"It lists the target, compiler and flags, debug names/types, function and data inventory, imports, "
                 f"strings and what is still unknown.")
