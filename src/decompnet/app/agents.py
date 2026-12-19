@@ -583,7 +583,9 @@ class Manager:
                 "--allowedTools",
                 "mcp__decomp",
                 "--disallowedTools",
-                "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",
+                # Read/Glob/Grep too: outside its work folder each asks a permission nobody is there to grant, and the
+                # project's files (the intake report, reference folders) are read with the decomp read_file instead
+                "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Read,Glob,Grep",
             ]
             if model:
                 cmd += ["--model", model]

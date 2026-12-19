@@ -557,7 +557,8 @@ class IntakeMixin:
         """The one line every agent prompt and brief gets, pointing at the report instead of rediscovering it."""
         if (path := self.intake_file(slug)) is None:
             return ""
-        return (f"Intake report (facts already extracted at import; read it first with read_file): {path}. "
+        return (f"Intake report (facts already extracted at import; read it first with the decomp read_file tool, "
+                f"not a built-in file reader): {path}. "
                 f"It lists the target, compiler and flags, debug names/types, function and data inventory, imports, "
                 f"strings and what is still unknown.")
 
