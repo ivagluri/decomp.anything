@@ -565,8 +565,10 @@ def call(net: RomNetwork, agent: Agent, slug: str, name: str, args: dict) -> str
 ALWAYS_LOAD = {"antigravity/alwaysLoad": True}
 
 
-def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]]) -> MCPServer:
-    """MCP server for CLI agents. `agent_of` maps a request to (agent, project slug)."""
+def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
+              accepts: Callable[[Agent], bool] = lambda agent: True) -> MCPServer:
+    """MCP server for CLI agents. `agent_of` maps a request to (agent, project slug); `accepts` says no to a
+    helper that was stopped."""
     mcp = MCPServer(name="decomp", title="decomp.anything", instructions=INSTRUCTIONS, version=__version__)
 
     async def run(ctx: Context, name: str, **args) -> str:
@@ -574,10 +576,17 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]])
             agent, slug = agent_of(ctx)
         except NetworkError as e:
             raise ToolError(str(e)) from None
+        if not accepts(agent):
+            raise ToolError("this helper was stopped in decomp.anything: end your session now") from None
         try:
-            return await anyio.to_thread.run_sync(lambda: HANDLERS[name](net, agent, slug, **_named(net, agent, slug, args)))
+            out = await anyio.to_thread.run_sync(lambda: HANDLERS[name](net, agent, slug, **_named(net, agent, slug, args)))
         except NetworkError as e:
             raise ToolError(str(e)) from None
+        if not accepts(agent):  # stopped while this call ran: what it claimed has nobody working on it
+            with net.store.tx() as db:
+                db.execute("DELETE FROM claims WHERE agent_id=?", (agent.id,))
+            raise ToolError("this helper was stopped in decomp.anything: end your session now") from None
+        return out
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def project_info(ctx: Context) -> str:

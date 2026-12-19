@@ -71,6 +71,7 @@ def build(net: RomNetwork, home: Path, port: int, secret: str):
     # rooms this computer belongs to reconnect (members keep their place; their agents wait while the host is away)
     net.restore_links()
 
+    manager.release_leftovers()  # no helper runs yet: what they held when the app stopped is held by nobody
     # helpers that were working when the app last stopped carry on
     resume = [r for r in settings.data.get("running_agents", []) if isinstance(r, dict)]
     for r in resume:
@@ -88,7 +89,7 @@ def build(net: RomNetwork, home: Path, port: int, secret: str):
         except (NetworkError, ValueError, KeyError):
             continue
 
-    mcp = tools.build_mcp(net, ctx.agent_of)
+    mcp = tools.build_mcp(net, ctx.agent_of, manager.accepts)
     ctx.mcp = mcp
     chat.register(mcp, net, manager, jobs, settings, port, secret)
 

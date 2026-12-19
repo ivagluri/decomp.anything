@@ -156,6 +156,9 @@ class Manager:
         self.net, self.home, self.mcp_url = net, home, mcp_url
         self.sessions: dict[str, Session] = {}
         self.assignments: dict[int, str] = {}  # agent id -> project slug
+        # helper identities stopped for good: a tool call still on its way when Stop was pressed is refused, or it
+        # would claim functions after the helper released what it held and leave them "working" with nobody on them
+        self.stopped: set[str] = set()
         self._lock = threading.Lock()
         self._prep: dict[str, threading.Event] = {}  # slug -> giving its code source files before agents claim
         self.on_stop = lambda: None  # set by the server: close tunnels when the app quits
@@ -216,6 +219,7 @@ class Manager:
                     label = f"{KINDS[kind].name} #{n}"
                 s = Session(sid, kind, label, slug, sid, dict(options))
                 self.sessions[sid] = s
+                self.stopped.discard(s.agent_name)
                 threading.Thread(target=self._run, args=(s,), daemon=True, name=f"agent-{sid}").start()
                 ids.append(sid)
         self.persist(self.running())
@@ -273,6 +277,7 @@ class Manager:
         for s in list(self.sessions.values()):
             if sid in (None, s.id):
                 s.stop.set()
+                self.stopped.add(s.agent_name)
                 if s.proc and s.proc.poll() is None:
                     _terminate(s.proc)
                 if s.http is not None:  # a local model can take minutes to answer: don't wait for it
@@ -293,9 +298,24 @@ class Manager:
         self.stop(sid)
         self.sessions.pop(sid, None)
 
+    def accepts(self, agent) -> bool:
+        """Whether a tool call from this agent may run: not from a helper that was stopped."""
+        return agent.name not in self.stopped
+
     def snapshot(self, since: dict | None = None) -> list[dict]:
         since = since or {}
         return [s.snapshot(int(since.get(s.id, 0))) for s in self.sessions.values()]
+
+    def release_leftovers(self) -> int:
+        """At startup, before helpers resume: what helpers held when the app last stopped is held by nobody (a
+        helper cut off mid-call, or killed with the app). Left alone it shows as "working" for half an hour."""
+        ids = [r["id"] for r in self.net.store.all("SELECT id, name FROM agents WHERE origin='local'")
+               if is_helper_name(r["name"])]
+        if not ids:
+            return 0
+        with self.net.store.tx() as db:
+            marks = ",".join("?" * len(ids))
+            return db.execute(f"DELETE FROM claims WHERE agent_id IN ({marks})", ids).rowcount
 
     def project_of(self, agent_id: int) -> str | None:
         return self.assignments.get(agent_id)
@@ -1035,6 +1055,12 @@ def context_window(client, base: str, options: dict, stop: threading.Event | Non
 def api_tool_schemas(fork: bool = False, analysis: bool = False) -> list[dict]:
     """The same project-scoped schemas the MCP server advertises, without a second handwritten registry."""
     return tools.tool_schemas(fork, analysis)
+
+
+def is_helper_name(name: str) -> bool:
+    """A helper session's agent identity (claude-3, api-2): what start() names them."""
+    kind, _, n = (name or "").rpartition("-")
+    return kind in KINDS and n.isdigit()
 
 
 def _terminate(proc: subprocess.Popen) -> None:
